@@ -36,6 +36,22 @@ final class ChatMessage {
         this.content = content;
     }
 
+    ChatMessage copy() {
+        ChatMessage m = new ChatMessage(id, role, content);
+        m.error = error;
+        m.imageUri = imageUri;
+        m.imageName = imageName;
+        m.imageMime = imageMime;
+        m.meta = meta;
+        m.mode = mode;
+        m.imagePrompt = imagePrompt;
+        m.imageSize = imageSize;
+        m.imageQuality = imageQuality;
+        m.generatedImage = generatedImage;
+        m.retryable = retryable;
+        return m;
+    }
+
     JSONObject toJson() throws JSONException {
         return new JSONObject()
                 .put("id", id)

@@ -40,6 +40,10 @@ final class AppSettings {
     private static final String DEFAULT_PROMPT = "你是一个简洁、可靠的中文助手。";
     static final String DEFAULT_TTS_VOICE = "zh-CN-XiaoxiaoNeural";
 
+    static final String QWEN_CHAT_MODEL = "qwen3.8-flash";
+    static final String QWEN_CHAT_URL = "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1";
+
+    // The editable custom service can also supply images. Never write the preset into it.
     final boolean useSameService;
     final String chatBaseUrl;
     final String chatApiKey;
@@ -56,6 +60,26 @@ final class AppSettings {
     final int ttsPitch;
     final boolean avatarEnabled;
     final String avatarId;
+    QwenSpeech qwen = QwenSpeech.OFF;
+
+    private boolean qwenChat;
+    private String chatToken = "";
+
+    AppSettings withQwenChat(boolean enabled, String token) {
+        qwenChat = enabled;
+        chatToken = enabled ? clean(token) : "";
+        return this;
+    }
+
+    boolean usesQwenChat() { return qwenChat; }
+    String activeChatModel() { return qwenChat ? QWEN_CHAT_MODEL : chatModel; }
+    String activeChatUrl() { return qwenChat ? QWEN_CHAT_URL : chatBaseUrl; }
+    String activeChatKey() { return qwenChat ? chatToken : chatApiKey; }
+
+    AppSettings withSpeech(QwenSpeech speech) {
+        qwen = speech;
+        return this;
+    }
 
     AppSettings(
             String baseUrl,
@@ -128,7 +152,7 @@ final class AppSettings {
     }
 
     boolean hasChatCredentials() {
-        return !chatBaseUrl.isEmpty() && !chatApiKey.isEmpty();
+        return !activeChatUrl().isEmpty() && !activeChatKey().isEmpty();
     }
 
     boolean hasImageCredentials() {
@@ -136,7 +160,7 @@ final class AppSettings {
     }
 
     boolean isChatConfigured() {
-        return hasChatCredentials() && !chatModel.isEmpty();
+        return hasChatCredentials() && !activeChatModel().isEmpty();
     }
 
     boolean isImageConfigured() {
@@ -151,6 +175,10 @@ final class AppSettings {
         String imageBaseUrl = preferences.getString("image_base_url", legacyBaseUrl);
         String chatEncryptedKey = preferences.getString("chat_api_key", legacyEncryptedKey);
         String imageEncryptedKey = preferences.getString("image_api_key", legacyEncryptedKey);
+        String savedAvatar = preferences.getString("avatar_id", "hiyori");
+        AvatarCatalog.Avatar available = AvatarCatalog.find(context, savedAvatar);
+        boolean useQwen = preferences.getBoolean("qwen_chat", false);
+        String preset = tokenPlanPreset(context);
         return new AppSettings(
                 preferences.getBoolean("use_same_service", true),
                 chatBaseUrl,
@@ -169,14 +197,50 @@ final class AppSettings {
                 preferences.getInt("tts_volume", 0),
                 preferences.getInt("tts_pitch", 0),
                 preferences.getBoolean("avatar_enabled", true),
-                preferences.getString("avatar_id", "hiyori"));
+                available == null ? "hiyori" : available.id).withSpeech(loadSpeech(context, preset))
+                .withQwenChat(useQwen, useQwen && preset.isEmpty() ? customChatToken(context) : preset);
+    }
+
+    static String customChatToken(Context context) {
+        return decrypt(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getString("qwen_chat_key", ""));
+    }
+
+    static String tokenPlanPreset(Context context) {
+        return decrypt(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getString("qwen_token_preset", ""));
+    }
+
+    static String customSpeechKey(Context context) {
+        return decrypt(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getString("qwen_speech_key", ""));
+    }
+
+    static QwenSpeech loadSpeech(Context context) {
+        return loadSpeech(context, tokenPlanPreset(context));
+    }
+
+    private static QwenSpeech loadSpeech(Context context, String preset) {
+        SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        String custom = customSpeechKey(context);
+        return new QwenSpeech(prefs.getBoolean("qwen_asr", false), prefs.getBoolean("qwen_tts", false),
+                custom.isEmpty() ? preset : custom,
+                prefs.getString("qwen_voice", QwenSpeech.FEMALE), prefs.getInt("qwen_rate", 100),
+                prefs.getInt("qwen_volume", 50), prefs.getInt("qwen_pitch", 100));
     }
 
     void save(Context context) throws Exception {
+        save(context, qwenChat, customChatToken(context));
+    }
+
+    void save(Context context, boolean enableQwenChat, String customChatToken) throws Exception {
+        String preset = tokenPlanPreset(context);
         String encryptedChatKey = encrypt(chatApiKey);
         String encryptedImageKey = encrypt(imageApiKey);
         boolean saved = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .edit()
+                .putBoolean("qwen_chat", enableQwenChat)
+                .putString("qwen_chat_key", encrypt(preset.isEmpty() ? customChatToken : ""))
                 .putBoolean("use_same_service", useSameService)
                 .putString("chat_base_url", chatBaseUrl)
                 .putString("chat_api_key", encryptedChatKey)
@@ -190,6 +254,13 @@ final class AppSettings {
                 .putString("image_model", imageModel)
                 .putString("system_prompt", systemPrompt)
                 .putBoolean("auto_speak", autoSpeak)
+                .putBoolean("qwen_asr", qwen.asr)
+                .putBoolean("qwen_tts", qwen.tts)
+                .putString("qwen_speech_key", encrypt(preset.equals(qwen.key) ? "" : qwen.key))
+                .putString("qwen_voice", qwen.voice)
+                .putInt("qwen_rate", qwen.rate)
+                .putInt("qwen_volume", qwen.volume)
+                .putInt("qwen_pitch", qwen.pitch)
                 .putString("tts_voice", ttsVoice)
                 .putString("tts_style", ttsStyle)
                 .putInt("tts_rate", ttsRate)

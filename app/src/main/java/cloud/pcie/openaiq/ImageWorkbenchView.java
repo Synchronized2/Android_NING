@@ -40,6 +40,8 @@ final class ImageWorkbenchView extends LinearLayout {
         void openImage(ChatMessage image, List<ChatMessage> gallery);
     }
 
+    private final Paint whitePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint greenPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Actions actions;
     private final ExecutorService thumbnails = Executors.newSingleThreadExecutor();
     private final ArrayList<ChatMessage> gallery = new ArrayList<>();
@@ -49,6 +51,7 @@ final class ImageWorkbenchView extends LinearLayout {
     private final Button reference;
     private final Button removeReference;
     private final Button retry;
+    private final TextView model;
     private final TextView jobStatus;
     private final TextView referenceName;
     private final ImageView referencePreview;
@@ -62,83 +65,66 @@ final class ImageWorkbenchView extends LinearLayout {
     ImageWorkbenchView(Context context, Actions actions) {
         super(context);
         this.actions = actions;
+        whitePaint.setColor(Color.WHITE);
+        whitePaint.setStrokeWidth(d(2));
+        greenPaint.setColor(Lake.GREEN);
         setId(R.id.imageWorkbench);
         setOrientation(VERTICAL);
-        setPadding(d(14), d(10), d(14), d(10));
+        setPadding(d(19), 0, d(19), 0);
         ScrollView scroll = new ScrollView(context);
-        scroll.setFillViewport(true);
-        scroll.setClipToPadding(false);
         addView(scroll, new LayoutParams(-1, 0, 1));
         LinearLayout content = column();
+        content.setPadding(0,d(4),0,d(12));
         scroll.addView(content, new ScrollView.LayoutParams(-1, -2));
-
-        LinearLayout description = panel(content, "图片描述");
-        ((LayoutParams) description.getLayoutParams()).weight = 2;
+        LinearLayout top = row();
+        TextView title = heading("创作");
+        title.setTextSize(25);
+        top.addView(title, new LayoutParams(0,d(52),1));
+        Button library = button("作品库");
+        library.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.lake_image,0,0,0);
+        library.setCompoundDrawablePadding(d(5));
+        library.setOnClickListener(v -> new ArtworkGallery((android.app.Activity) context,
+                new ConversationStore(context)).show());
+        top.addView(library,new LayoutParams(-2,d(44)));
+        content.addView(top);
+        LinearLayout description = column();
+        description.setPadding(d(12),d(9),d(12),d(2));
+        description.setBackground(Lake.shape(context,Color.WHITE,19,Lake.EDGE));
+        content.addView(description);
         prompt = new EditText(context);
         prompt.setId(R.id.imagePromptInput);
         prompt.setHint("描述你想生成的图片…");
-        prompt.setTextColor(0xFFE0F4FF);
-        prompt.setHintTextColor(0xFF80A5D3);
+        prompt.setTextColor(Lake.INK);
+        prompt.setHintTextColor(Lake.MUTED);
         prompt.setTextSize(TypedValue.COMPLEX_UNIT_PX, sp(16));
         prompt.setGravity(Gravity.TOP | Gravity.START);
         prompt.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         prompt.setFilters(new InputFilter[]{new InputFilter.LengthFilter(500)});
-        prompt.setPadding(d(12), d(12), d(12), d(8));
-        prompt.setBackground(new CyberPanelDrawable(context, CyberPanelDrawable.Kind.INPUT));
-        description.addView(prompt, new LayoutParams(-1, d(102), 1));
-        TextView counter = label("0/500", 11);
-        counter.setGravity(Gravity.END);
-        counter.setTextColor(0xFF729EC7);
-        description.addView(counter);
+        prompt.setPadding(d(3), d(4), d(3), 0);
+        prompt.setBackgroundColor(Color.TRANSPARENT);
+        description.addView(prompt, new LayoutParams(-1, d(86)));
+        LinearLayout toolbar = row();
+        reference = button("参考图");
+        reference.setId(R.id.imageReferenceButton);
+        reference.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.lake_plus,0,0,0);
+        reference.setOnClickListener(v -> actions.pickReference());
+        toolbar.addView(reference,new LayoutParams(-2,d(44)));
+        model = label("",12);
+        model.setTextColor(Lake.MUTED);
+        model.setSingleLine(true);
+        model.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        model.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
+        toolbar.addView(model,new LayoutParams(0,d(44),1));
+        TextView counter = label("0/500",11);
+        counter.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
+        counter.setTextColor(Lake.MUTED);
+        toolbar.addView(counter,new LayoutParams(d(60),d(44)));
+        description.addView(toolbar);
         prompt.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
             public void onTextChanged(CharSequence s, int start, int before, int count) { counter.setText(s.length() + "/500"); }
             public void afterTextChanged(Editable s) { }
         });
-
-        LinearLayout dual = row();
-        LayoutParams dualParams = new LayoutParams(-1, -2);
-        dualParams.topMargin = d(10);
-        content.addView(dual, dualParams);
-        LinearLayout ratios = section("图片比例");
-        LinearLayout styles = section("图片风格");
-        LayoutParams half = new LayoutParams(0, -1, 1);
-        half.setMarginEnd(d(8));
-        dual.addView(ratios, half);
-        dual.addView(styles, new LayoutParams(0, -1, 1));
-        addChoices(ratios, ImageGenerationOptions.RATIOS, 0);
-        addChoices(styles, ImageGenerationOptions.STYLES, 1);
-
-        LinearLayout quality = panel(content, "生成质量");
-        addChoices(quality, new String[]{"快速", "标准", "高清"}, 2);
-
-        LinearLayout recentPanel = panel(content, null);
-        ((LayoutParams) recentPanel.getLayoutParams()).weight = 1;
-        LinearLayout recentHeader = row();
-        recentHeader.addView(heading("最近生成"), new LayoutParams(0, d(32), 1));
-        Button all = button("查看全部 ›");
-        all.setBackgroundColor(Color.TRANSPARENT);
-        all.setOnClickListener(v -> showGallery());
-        recentHeader.addView(all, new LayoutParams(d(88), d(32)));
-        recentPanel.addView(recentHeader);
-        HorizontalScrollView strip = new HorizontalScrollView(context);
-        strip.setHorizontalScrollBarEnabled(false);
-        recent = row();
-        strip.addView(recent);
-        recentPanel.addView(strip, new LayoutParams(-1, d(72), 1));
-        updateGallery(new ArrayList<>());
-
-        LinearLayout job = column();
-        content.addView(job, new LayoutParams(-1, -2));
-        jobStatus = label("", 12);
-        jobStatus.setId(R.id.imageJobStatus);
-        jobStatus.setPadding(d(8), d(8), d(8), d(6));
-        job.addView(jobStatus);
-        retry = button("重试这次生图");
-        retry.setId(R.id.imageRetryButton);
-        retry.setOnClickListener(v -> actions.retry());
-        job.addView(retry, new LayoutParams(-1, d(36)));
-        retry.setVisibility(GONE);
 
         referenceRow = row();
         referenceRow.setPadding(d(6), d(5), d(6), d(5));
@@ -156,23 +142,59 @@ final class ImageWorkbenchView extends LinearLayout {
         referenceRow.setVisibility(GONE);
         content.addView(referenceRow);
 
-        LinearLayout bottom = row();
-        bottom.setPadding(0, d(10), 0, 0);
-        reference = button("＋  添加参考图");
-        reference.setId(R.id.imageReferenceButton);
-        reference.setOnClickListener(v -> actions.pickReference());
-        LayoutParams referenceParams = new LayoutParams(d(140), d(48));
-        referenceParams.setMarginEnd(d(8));
-        bottom.addView(reference, referenceParams);
+        LinearLayout styles = panel(content, "画面风格");
+        addChoices(styles, new String[]{"默认","动漫","写实","科幻"}, 1);
+        addChoices(panel(content, "图片比例"), ImageGenerationOptions.RATIOS, 0);
+        addChoices(panel(content, "生成质量"), new String[]{"快速", "标准", "高清"}, 2);
+
         generate = button("生成图片");
         generate.setId(R.id.generateImageButton);
-        generate.setTextSize(TypedValue.COMPLEX_UNIT_PX, sp(18));
-        generate.setBackground(new CyberPanelDrawable(context, CyberPanelDrawable.Kind.PRIMARY));
-        generate.setSelected(true);
+        generate.setTextSize(16);
+        generate.setTextColor(Color.WHITE);
+        generate.setTypeface(null, android.graphics.Typeface.BOLD);
+        generate.setBackground(Lake.shape(context,Lake.GREEN,26,0));
         generate.setOnClickListener(v -> actions.generate());
-        bottom.addView(generate, new LayoutParams(0, d(48), 1));
-        content.addView(bottom);
+        LayoutParams generateParams = new LayoutParams(-1,d(50));
+        generateParams.topMargin = d(17);
+        content.addView(generate,generateParams);
+
+        LinearLayout job = column();
+        content.addView(job, new LayoutParams(-1, -2));
+        jobStatus = label("", 12);
+        jobStatus.setId(R.id.imageJobStatus);
+        jobStatus.setPadding(d(8), d(8), d(8), d(6));
+        job.addView(jobStatus);
+        retry = button("重试这次生图");
+        retry.setId(R.id.imageRetryButton);
+        retry.setOnClickListener(v -> actions.retry());
+        job.addView(retry, new LayoutParams(-1, d(36)));
+        retry.setVisibility(GONE);
+
+
+        LinearLayout recentPanel = panel(content, null);
+        LinearLayout recentHeader = row();
+        recentHeader.addView(heading("最近作品"), new LayoutParams(0, d(40), 1));
+        Button all = button("全部  ›");
+        all.setOnClickListener(v -> showGallery());
+        recentHeader.addView(all, new LayoutParams(d(68),d(44)));
+        recentPanel.addView(recentHeader);
+        HorizontalScrollView strip = new HorizontalScrollView(context);
+        strip.setHorizontalScrollBarEnabled(false);
+        strip.setFillViewport(true);
+        recent = row();
+        strip.addView(recent);
+        recentPanel.addView(strip, new LayoutParams(-1,d(118)));
+        updateGallery(new ArrayList<>());
     }
+
+    void setDraft(String text) {
+        prompt.setText(text);
+        prompt.setSelection(prompt.length());
+        if (text.length() > prompt.length()) android.widget.Toast.makeText(getContext(),
+                "已截取前 500 字，可编辑后再生成",android.widget.Toast.LENGTH_SHORT).show();
+    }
+
+    void setModelLabel(String value) { model.setText(value); }
 
     String description() { return prompt.getText().toString().trim(); }
     void clearDraft() { prompt.setText(""); }
@@ -183,7 +205,7 @@ final class ImageWorkbenchView extends LinearLayout {
 
     void saveState(Bundle state) {
         state.putString("studio_prompt", prompt.getText().toString());
-        state.putInt("studio_ratio", ratioIndex);
+        state.putString("studio_size", ImageGenerationOptions.SIZES[ratioIndex]);
         state.putInt("studio_style", styleIndex);
         state.putInt("studio_quality", qualityIndex);
     }
@@ -191,7 +213,12 @@ final class ImageWorkbenchView extends LinearLayout {
     void restoreState(Bundle state) {
         if (state == null) return;
         prompt.setText(state.getString("studio_prompt", ""));
-        ratioIndex = Math.max(0, Math.min(3, state.getInt("studio_ratio")));
+        // Old bundles stored a zero-based index starting at 1:1.
+        int legacy = state.getInt("studio_ratio", -1) + 1;
+        ratioIndex = state.containsKey("studio_size")
+                ? java.util.Arrays.asList(ImageGenerationOptions.SIZES).indexOf(state.getString("studio_size"))
+                : legacy;
+        if (ratioIndex < 0 || ratioIndex >= ImageGenerationOptions.SIZES.length) ratioIndex = 0;
         styleIndex = Math.max(0, Math.min(3, state.getInt("studio_style")));
         qualityIndex = Math.max(0, Math.min(2, state.getInt("studio_quality", 1)));
         updateSelection();
@@ -209,11 +236,11 @@ final class ImageWorkbenchView extends LinearLayout {
         reference.setEnabled(!busy);
         removeReference.setEnabled(!busy);
         for (View choice : choices) choice.setEnabled(!busy);
-        generate.setText(busy ? (imageJob ? "停止生成" : "对话处理中") : "生成图片");
+        generate.setText(busy ? (imageJob ? "停止生成" : "准备中…") : "生成图片");
         generate.setEnabled(!busy || imageJob);
-        jobStatus.setText(busy ? (imageJob ? "正在生成图片，可切换到对话页查看进度…" : "对话正在处理中…")
+        jobStatus.setText(busy ? (imageJob ? "正在生成图片，可切换到对话页查看进度…" : "正在准备图片任务…")
                 : latest == null ? "" : latest.content + (latest.meta.isEmpty() ? "" : " · " + latest.meta));
-        jobStatus.setTextColor(latest != null && latest.error && !busy ? 0xFFFFB77B : 0xFF98DDF7);
+        jobStatus.setTextColor(latest != null && latest.error && !busy ? 0xffac392b : Lake.GREEN);
         jobStatus.setVisibility(jobStatus.length() == 0 ? GONE : VISIBLE);
         retry.setVisibility(!busy && latest != null && latest.error && latest.retryable ? VISIBLE : GONE);
     }
@@ -228,14 +255,14 @@ final class ImageWorkbenchView extends LinearLayout {
         recent.removeAllViews();
         if (gallery.isEmpty()) {
             TextView empty = label("还没有作品\n生成的图片会保存在这里", 13);
-            empty.setTextColor(0xFF7095B9);
+            empty.setTextColor(Lake.MUTED);
             empty.setGravity(Gravity.CENTER);
-            recent.addView(empty, new LayoutParams(d(346), d(68)));
+            recent.addView(empty, new LayoutParams(-1,d(104)));
         }
         for (int i = 0; i < Math.min(8, gallery.size()); i++) {
             ChatMessage image = gallery.get(i);
             ImageView thumbnail = thumbnail(image);
-            LayoutParams params = new LayoutParams(d(68), d(68));
+            LayoutParams params = new LayoutParams(d(151), d(112));
             params.setMarginEnd(d(6));
             recent.addView(thumbnail, params);
         }
@@ -244,7 +271,8 @@ final class ImageWorkbenchView extends LinearLayout {
     private ImageView thumbnail(ChatMessage message) {
         ImageView image = new ImageView(getContext());
         image.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        image.setBackground(new CyberPanelDrawable(getContext(), CyberPanelDrawable.Kind.ACTION));
+        image.setBackground(Lake.shape(getContext(),Lake.SOFT,14,0));
+        image.setClipToOutline(true);
         image.setPadding(d(3), d(3), d(3), d(3));
         image.setContentDescription("查看生成图片：" + message.imageName);
         loadThumbnail(image, message.imageUri);
@@ -316,20 +344,43 @@ final class ImageWorkbenchView extends LinearLayout {
             final int index = i;
             LinearLayout choice = column();
             choice.setGravity(Gravity.CENTER);
-            choice.setPadding(group == 1 ? 0 : d(3), d(4), group == 1 ? 0 : d(3), d(4));
-            if (group != 1) choice.setBackground(new CyberPanelDrawable(getContext(), CyberPanelDrawable.Kind.CHOICE));
+            int sidePadding = group == 2 ? d(3) : 0;
+            choice.setPadding(sidePadding, d(4), sidePadding, d(4));
+
             choice.setTag(new int[]{group, i});
             choice.setContentDescription((group == 0 ? "比例 " : group == 1 ? "风格 " : "质量 ") + titles[i]);
             choice.setFocusable(true);
             if (group == 1) {
-                int[] artwork = {R.drawable.style_default, R.drawable.style_anime,
-                        R.drawable.style_realistic, R.drawable.style_scifi};
-                choice.addView(new StylePreviewView(getContext(), artwork[i]), new LayoutParams(-1, -2));
-            } else if (group == 0) {
-                View art = new ChoiceArt(getContext(), i);
-                choice.addView(art, new LayoutParams(-1, d(30)));
+                int[] artwork = {R.drawable.lake_style_default, R.drawable.lake_style_anime,
+                        R.drawable.lake_style_realistic, R.drawable.lake_style_scifi};
+                ImageView art = new ImageView(getContext()) {
+                    @Override protected void onMeasure(int w,int h) {
+                        int side=MeasureSpec.getSize(w);
+                        setMeasuredDimension(side,side);
+                    }
+                    @Override protected void onDraw(Canvas canvas) {
+                        super.onDraw(canvas);
+                        if (!isSelected()) return;
+                        float x=getWidth()-d(14), y=d(14);
+                        canvas.drawCircle(x,y,d(10),whitePaint);
+                        canvas.drawCircle(x,y,d(9),greenPaint);
+                        canvas.drawLine(x-d(4),y,x-d(1),y+d(3),whitePaint);
+                        canvas.drawLine(x-d(1),y+d(3),x+d(5),y-d(4),whitePaint);
+                    }
+                };
+                art.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                art.setImageResource(artwork[i]);
+                art.setBackground(Lake.shape(getContext(),Lake.SOFT,14,0));
+                art.setClipToOutline(true);
+                choice.addView(art,new LayoutParams(-1,-2));
             }
-            TextView title = label(titles[i], group == 2 ? 14 : 11);
+            TextView title = label(titles[i], group == 1 ? 12 : 14);
+            if (group == 0) {
+                title.setMaxLines(1);
+                if (android.os.Build.VERSION.SDK_INT >= 26) {
+                    title.setAutoSizeTextTypeUniformWithConfiguration(10, 14, 1, TypedValue.COMPLEX_UNIT_SP);
+                }
+            }
             title.setGravity(Gravity.CENTER);
             choice.addView(title, new LayoutParams(-1, d(24)));
             choice.setOnClickListener(v -> {
@@ -339,8 +390,8 @@ final class ImageWorkbenchView extends LinearLayout {
                 updateSelection();
             });
             choices.add(choice);
-            LayoutParams params = new LayoutParams(0, group == 1 ? -2 : d(group == 2 ? 40 : 62), 1);
-            if (i > 0) params.setMarginStart(d(3));
+            LayoutParams params = new LayoutParams(0, group == 1 ? -2 : d(42), 1);
+            if (i > 0) params.setMarginStart(d(group == 0 ? 5 : 9));
             row.addView(choice, params);
         }
         parent.addView(row, new LayoutParams(-1, -2));
@@ -354,7 +405,11 @@ final class ImageWorkbenchView extends LinearLayout {
             choice.setSelected(selected);
             if (tag[0] == 1) ((ViewGroup) choice).getChildAt(0).setSelected(selected);
             TextView title = (TextView) ((ViewGroup) choice).getChildAt(((ViewGroup) choice).getChildCount() - 1);
-            title.setTextColor(selected ? 0xFFF0FDFF : 0xFFB0CBE7);
+            title.setTextColor(selected ? Lake.GREEN : Lake.MUTED);
+            title.setTypeface(null, selected
+                    ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL);
+            if (tag[0] != 1) choice.setBackground(Lake.shape(getContext(),
+                    selected ? 0xffd9ece1 : 0xffeeefea,13,selected ? Lake.GREEN : 0));
         }
     }
 
@@ -368,24 +423,13 @@ final class ImageWorkbenchView extends LinearLayout {
 
     private LinearLayout section(String title) {
         LinearLayout panel = column();
-        panel.setPadding(d(8), d(6), d(8), d(8));
-        panel.setBackground(new CyberPanelDrawable(getContext(), CyberPanelDrawable.Kind.SECTION));
-        panel.setSelected(true);
-        if (title != null) panel.addView(heading(title), new LayoutParams(-1, d(32)));
+        if (title != null) panel.addView(heading(title),new LayoutParams(-1,d(34)));
         return panel;
     }
 
     private TextView heading(String title) {
-        TextView view = label(title, 15);
-        int resource = "最近生成".equals(title) ? R.drawable.ic_history
-                : "图片比例".equals(title) ? R.drawable.ic_ratio
-                : "图片风格".equals(title) ? R.drawable.ic_palette
-                : "生成质量".equals(title) ? R.drawable.ic_layers : R.drawable.ic_image_tab;
-        android.graphics.drawable.Drawable icon = getContext().getDrawable(resource).mutate();
-        icon.setTint(0xFF35E5FF);
-        icon.setBounds(0, 0, d(21), d(21));
-        view.setCompoundDrawablesRelative(icon, null, null, null);
-        view.setCompoundDrawablePadding(d(7));
+        TextView view = label(title,15);
+        view.setTypeface(null,android.graphics.Typeface.BOLD);
         return view;
     }
 
@@ -393,36 +437,18 @@ final class ImageWorkbenchView extends LinearLayout {
     private LinearLayout row() { LinearLayout v = new LinearLayout(getContext()); v.setOrientation(HORIZONTAL); v.setGravity(Gravity.CENTER_VERTICAL); v.setBaselineAligned(false); return v; }
     private TextView label(String text, float size) {
         TextView view = new TextView(getContext());
-        view.setText(text); view.setTextColor(0xFFD9EEFF); view.setGravity(Gravity.CENTER_VERTICAL);
+        view.setText(text); view.setTextColor(Lake.INK); view.setGravity(Gravity.CENTER_VERTICAL);
         view.setTextSize(TypedValue.COMPLEX_UNIT_PX, sp(size));
         return view;
     }
     private Button button(String text) {
         Button button = new Button(getContext());
-        button.setText(text); button.setTextColor(0xFF92E9FF); button.setTextSize(TypedValue.COMPLEX_UNIT_PX, sp(13));
+        button.setText(text); button.setTextColor(Lake.GREEN); button.setTextSize(TypedValue.COMPLEX_UNIT_PX, sp(13));
         button.setAllCaps(false); button.setMinWidth(0); button.setMinimumWidth(0);
         button.setMinHeight(0); button.setMinimumHeight(0); button.setPadding(d(6), 0, d(6), 0);
-        button.setBackground(new CyberPanelDrawable(getContext(), CyberPanelDrawable.Kind.ACTION));
+        button.setBackgroundColor(Color.TRANSPARENT);
         return button;
     }
-    private int d(float value) { return DesignScale.referenceDp(getContext(), value); }
-    private float sp(float value) { return DesignScale.referenceSp(getContext(), value); }
-
-    /** Aspect-ratio diagrams remain vectors; style artwork is packaged separately. */
-    private static final class ChoiceArt extends View {
-        private final int index;
-        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        ChoiceArt(Context context, int index) { super(context); this.index = index; }
-        @Override protected void onDraw(Canvas canvas) {
-            super.onDraw(canvas);
-            float w = getWidth(), h = getHeight();
-            paint.setStyle(Paint.Style.FILL);
-                float ratio = new float[]{1f, 0.75f, 0.5625f, 1.7778f}[index];
-                // Equal longest edge makes each aspect ratio readable at the same visual size.
-                float edge = Math.min(h * .75f, w * .72f);
-                float rh = ratio >= 1 ? edge / ratio : edge, rw = rh * ratio;
-                paint.setColor(0xFFB3E8FF); paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(w * .04f);
-                canvas.drawRoundRect((w-rw)/2, (h-rh)/2, (w+rw)/2, (h+rh)/2, 3, 3, paint);
-        }
-    }
+    private int d(float value) { return Lake.dp(getContext(), value); }
+    private float sp(float value) { return TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP,value,getResources().getDisplayMetrics()); }
 }

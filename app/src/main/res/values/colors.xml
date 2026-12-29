@@ -1,16 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="bg">#020812</color>
-    <color name="surface">#071426</color>
-    <color name="surface_high">#0B2742</color>
-    <color name="accent">#18D8FF</color>
-    <color name="accent_dark">#06759B</color>
-    <color name="text_primary">#ECF8FF</color>
-    <color name="text_secondary">#87AEC3</color>
-    <color name="warning">#FFB84D</color>
-    <color name="divider">#14577C</color>
+    <color name="bg">#FAF9F5</color>
+    <color name="surface">#FFFFFF</color>
+    <color name="surface_high">#E9EFE9</color>
+    <color name="accent">#176352</color>
+    <color name="accent_dark">#104D40</color>
+    <color name="text_primary">#193D38</color>
+    <color name="text_secondary">#597269</color>
+    <color name="warning">#AB4028</color>
+    <color name="divider">#DCE6DE</color>
     <color name="icon_background">#020812</color>
-    <color name="avatar_stage">#06182A</color>
+    <color name="avatar_stage">#E1EFE9</color>
     <color name="voice_controls_overlay">#E6030B18</color>
     <color name="cyber_blue">#278EFF</color>
     <color name="cyber_mint">#35F0C8</color>

@@ -51,7 +51,7 @@ final class OpenAiClient {
 
     interface ImageListener {
         void onSuccess(ImageResult image);
-        void onError(String message);
+        void onError(String message, boolean retry);
     }
 
     static final class ImageResult {
@@ -77,6 +77,9 @@ final class OpenAiClient {
     }
 
     static final class RequestHandle {
+        String imageRequestId;
+        boolean submitted;
+        int imageStatus;
         private volatile boolean cancelled;
         private volatile HttpURLConnection connection;
 
@@ -130,10 +133,11 @@ final class OpenAiClient {
             String prompt,
             ChatMessage referenceImage,
             ImageGenerationOptions options,
-            ImageListener listener) {
+            String requestId, ImageListener listener) {
         RequestHandle handle = new RequestHandle();
         executor.execute(() -> {
             try {
+                handle.imageRequestId = requestId;
                 ImageResult result = referenceImage != null && referenceImage.hasImage()
                         ? performEditImage(handle, settings, prompt, referenceImage, options)
                         : performGenerateImage(handle, settings, prompt, options);
@@ -142,7 +146,11 @@ final class OpenAiClient {
                 }
             } catch (Exception exception) {
                 if (!handle.isCancelled()) {
-                    listener.onError(readableError(exception, settings.imageApiKey));
+                    boolean retry = ImageRetry.canRetry(handle.imageStatus, handle.submitted, exception);
+                    String reason = readableError(exception, settings.imageApiKey);
+                    if (handle.submitted && !retry && handle.imageStatus < 400)
+                        reason = "请求已发送，结果未确认，请先检查服务端记录。" + reason;
+                    listener.onError(reason, retry);
                 }
             }
         });
@@ -161,8 +169,7 @@ final class OpenAiClient {
                     settings,
                     conversation,
                     listener,
-                    toolAccumulator,
-                    true);
+                    toolAccumulator);
             if (!handle.isCancelled()) {
                 for (ToolCall call : toolAccumulator.toCalls()) {
                     listener.onToolCall(call);
@@ -171,7 +178,7 @@ final class OpenAiClient {
             }
         } catch (Exception exception) {
             if (!handle.isCancelled()) {
-                listener.onError(readableError(exception, settings.chatApiKey));
+                listener.onError(readableError(exception, settings.activeChatKey()));
             }
         }
     }
@@ -232,9 +239,10 @@ final class OpenAiClient {
             byte[] requestBytes = payload.toString().getBytes(StandardCharsets.UTF_8);
             connection.setFixedLengthStreamingMode(requestBytes.length);
             try (OutputStream output = connection.getOutputStream()) {
+                handle.submitted = true;
                 output.write(requestBytes);
             }
-            int status = connection.getResponseCode();
+            int status = handle.imageStatus = connection.getResponseCode();
             if (status < 200 || status >= 300) {
                 throw new ApiException(formatHttpError(
                         status,
@@ -246,12 +254,39 @@ final class OpenAiClient {
         }
     }
 
+    // Called on the image worker. Read only metadata, never decode the full bitmap.
+    private String referenceSize(Uri uri) {
+        android.graphics.BitmapFactory.Options bounds = new android.graphics.BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        try (InputStream input = context.getContentResolver().openInputStream(uri)) {
+            android.graphics.BitmapFactory.decodeStream(input, null, bounds);
+        } catch (java.io.IOException | RuntimeException ignored) {
+            return ImageGenerationOptions.ORIGINAL;
+        }
+        boolean rotated = false;
+        try (InputStream input = context.getContentResolver().openInputStream(uri)) {
+            if (input != null) {
+                android.media.ExifInterface exif = new android.media.ExifInterface(input);
+                int orientation = exif.getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, 1);
+                rotated = orientation >= 5 && orientation <= 8;
+            }
+        } catch (java.io.IOException | RuntimeException ignored) {
+            // Some formats have readable dimensions but no EXIF support.
+        }
+        return rotated ? ImageGenerationOptions.referenceSize(bounds.outHeight, bounds.outWidth)
+                : ImageGenerationOptions.referenceSize(bounds.outWidth, bounds.outHeight);
+    }
+
     private ImageResult performEditImage(
             RequestHandle handle,
             AppSettings settings,
             String prompt,
             ChatMessage referenceImage,
             ImageGenerationOptions options) throws Exception {
+        if (ImageGenerationOptions.ORIGINAL.equals(options.size)) {
+            options = new ImageGenerationOptions(referenceSize(Uri.parse(referenceImage.imageUri)), options.quality);
+            prompt += "\n保持参考图的原始宽高比和画面方向。";
+        }
         HttpURLConnection connection = null;
         try {
             connection = openConnection(
@@ -267,13 +302,14 @@ final class OpenAiClient {
                     "Content-Type",
                     "multipart/form-data; boundary=" + boundary);
             try (OutputStream output = connection.getOutputStream()) {
+                handle.submitted = true;
                 writeMultipartText(output, boundary, "model", settings.imageModel);
                 writeMultipartText(output, boundary, "prompt", prompt);
                 writeImageOptions(output, boundary, options);
                 writeMultipartImage(output, boundary, referenceImage);
                 writeUtf8(output, "--" + boundary + "--\r\n");
             }
-            int status = connection.getResponseCode();
+            int status = handle.imageStatus = connection.getResponseCode();
             if (status < 200 || status >= 300) {
                 throw new ApiException(formatHttpError(
                         status,
@@ -474,7 +510,9 @@ final class OpenAiClient {
         handle.connection = connection;
         connection.setRequestMethod(method);
         connection.setConnectTimeout(20_000);
-        connection.setReadTimeout(180_000);
+        connection.setReadTimeout("POST".equals(method) ? 600_000 : 180_000);
+        if ("POST".equals(method) && handle.imageRequestId != null)
+            connection.setRequestProperty("Idempotency-Key", handle.imageRequestId);
         if (apiKey != null && !apiKey.isEmpty()) {
             connection.setRequestProperty("Authorization", "Bearer " + apiKey);
         }
@@ -496,12 +534,19 @@ final class OpenAiClient {
             AppSettings settings,
             List<ChatMessage> conversation,
             Listener listener,
-            ToolAccumulator toolAccumulator,
-            boolean includeTools) throws Exception {
+            ToolAccumulator toolAccumulator) throws Exception {
+        android.content.SharedPreferences cache = context.getSharedPreferences("model_capabilities", 0);
+        String key = java.util.UUID.nameUUIDFromBytes((settings.activeChatUrl() + "\n" + settings.activeChatModel())
+                .getBytes(StandardCharsets.UTF_8)).toString();
+        long now = System.currentTimeMillis();
+        boolean includeTools = cache.getLong(key+"tools",0) <= now;
+        boolean stream = cache.getLong(key+"stream",0) <= now;
+        if (handle.isCancelled()) return;
         HttpURLConnection connection = null;
         try {
-            URL endpoint = new URI(buildEndpoint(settings.chatBaseUrl)).toURL();
+            URL endpoint = new URI(buildEndpoint(settings.activeChatUrl())).toURL();
             connection = (HttpURLConnection) endpoint.openConnection();
+            if (settings.usesQwenChat()) connection.setInstanceFollowRedirects(false);
             handle.connection = connection;
             connection.setRequestMethod("POST");
             connection.setConnectTimeout(20_000);
@@ -509,9 +554,9 @@ final class OpenAiClient {
             connection.setDoOutput(true);
             connection.setRequestProperty("Accept", "text/event-stream, application/json");
             connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-            connection.setRequestProperty("Authorization", "Bearer " + settings.chatApiKey);
+            connection.setRequestProperty("Authorization", "Bearer " + settings.activeChatKey());
 
-            byte[] payload = createPayload(settings, conversation, includeTools)
+            byte[] payload = createPayload(settings, conversation, includeTools, stream)
                     .toString()
                     .getBytes(StandardCharsets.UTF_8);
             connection.setFixedLengthStreamingMode(payload.length);
@@ -522,19 +567,18 @@ final class OpenAiClient {
             int status = connection.getResponseCode();
             if (status < 200 || status >= 300) {
                 String errorBody = readLimited(connection.getErrorStream(), 16_384);
-                if (status == 400 && includeTools && !handle.isCancelled()) {
+                String unsupported = RequestContext.unsupported(status, errorBody);
+                if (("tools".equals(unsupported) && includeTools || "stream".equals(unsupported) && stream)
+                        && !handle.isCancelled()) {
+                    cache.edit().putLong(key + unsupported, now + 86400000L).apply();
                     connection.disconnect();
                     handle.connection = null;
                     connection = null;
-                    performRequest(
-                            handle,
-                            settings,
-                            conversation,
-                            listener,
-                            toolAccumulator,
-                            false);
+                    performRequest(handle, settings, conversation, listener, toolAccumulator);
                     return;
                 }
+                if ("vision".equals(unsupported))
+                    throw new ApiException("当前模型不支持图片输入，请切换支持视觉的对话模型。");
                 throw new ApiException(formatHttpError(status, errorBody));
             }
 
@@ -562,7 +606,7 @@ final class OpenAiClient {
     private JSONObject createPayload(
             AppSettings settings,
             List<ChatMessage> conversation,
-            boolean includeTools)
+            boolean includeTools, boolean stream)
             throws Exception {
         JSONArray messages = new JSONArray();
         if (!settings.systemPrompt.isEmpty()) {
@@ -580,7 +624,8 @@ final class OpenAiClient {
                                 + "当用户明确要求生成、绘制或创作图片时，必须调用 generate_image，并把完整、可直接生图的描述放进 prompt；"
                                 + "普通图片分析、询问生图方法或非图片内容创作不要调用 generate_image。"
                         : "当前模型节点不支持工具。本轮只能正常回答，不能声称已经执行设备操作或生成图片。"));
-        for (ChatMessage message : conversation) {
+        String preferences = context.getSharedPreferences("memory", 0).getString("preferences", "");
+        for (ChatMessage message : RequestContext.build(conversation, preferences)) {
             if (message.error || (message.content.trim().isEmpty() && !message.hasImage())) {
                 continue;
             }
@@ -591,9 +636,10 @@ final class OpenAiClient {
                             : createContent(message)));
         }
         JSONObject payload = new JSONObject()
-                .put("model", settings.chatModel)
+                .put("model", settings.activeChatModel())
                 .put("messages", messages)
-                .put("stream", true);
+                .put("stream", stream);
+        if (settings.usesQwenChat()) payload.put("enable_thinking", false);
         if (includeTools) {
             payload.put("tools", createTools()).put("tool_choice", "auto");
         }
@@ -752,6 +798,7 @@ final class OpenAiClient {
         try (BufferedReader reader = new BufferedReader(
                 new InputStreamReader(input, StandardCharsets.UTF_8))) {
             String line;
+            boolean finished = false;
             while (!handle.isCancelled() && (line = reader.readLine()) != null) {
                 if (!line.startsWith("data:")) {
                     continue;
@@ -763,11 +810,17 @@ final class OpenAiClient {
                 if ("[DONE]".equals(data)) {
                     return;
                 }
-                String text = extractText(new JSONObject(data), toolAccumulator);
+                JSONObject chunk = new JSONObject(data);
+                JSONArray choices = chunk.optJSONArray("choices");
+                JSONObject first = choices == null ? null : choices.optJSONObject(0);
+                if (first != null && !first.isNull("finish_reason")
+                        && !first.optString("finish_reason").isEmpty()) finished = true;
+                String text = extractText(chunk, toolAccumulator);
                 if (!text.isEmpty()) {
                     listener.onDelta(text);
                 }
             }
+            if (!finished && !handle.isCancelled()) throw new ApiException("流式回复中断，可重试本轮对话");
         }
     }
 

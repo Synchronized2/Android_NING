@@ -55,8 +55,8 @@ public final class ImageGenerationService extends Service {
     private NotificationManager notifications;
     private OpenAiClient.RequestHandle activeHandle;
     private PowerManager.WakeLock wakeLock;
-    private Job activeJob;
-    private boolean cancelled;
+    private volatile Job activeJob;
+    private volatile boolean cancelled;
 
     static final class Snapshot {
         final boolean running;
@@ -72,11 +72,12 @@ public final class ImageGenerationService extends Service {
         }
     }
 
-    static void start(
+    static synchronized void start(
             Context context,
             String conversationId,
             ChatMessage response,
             ChatMessage reference) {
+        if (snapshot(context).running) throw new IllegalStateException("生图任务已存在");
         Job job = new Job();
         job.conversationId = conversationId;
         job.responseId = response.id;
@@ -91,11 +92,11 @@ public final class ImageGenerationService extends Service {
                 job.referenceJson = "";
             }
         }
-        context.getSharedPreferences(PREFS, MODE_PRIVATE)
+        if (!context.getSharedPreferences(PREFS, MODE_PRIVATE)
                 .edit()
                 .putBoolean(KEY_RUNNING, true)
                 .putString(KEY_JOB, job.toJson().toString())
-                .commit();
+                .commit()) throw new IllegalStateException("任务无法持久化");
         Intent intent = new Intent(context, ImageGenerationService.class)
                 .setAction(ACTION_START)
                 .putExtra(EXTRA_CONVERSATION_ID, conversationId)
@@ -163,7 +164,7 @@ public final class ImageGenerationService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         String action = intent == null ? "" : intent.getAction();
         if (ACTION_CANCEL.equals(action)) {
-            cancelActiveJob();
+            ConversationStore.IO.execute(this::cancelActiveJob);
             return START_NOT_STICKY;
         }
         // start() commits the complete job before launching the service. Prefer that copy so
@@ -179,7 +180,10 @@ public final class ImageGenerationService extends Service {
         if (activeJob != null) {
             return START_STICKY;
         }
-        begin(job);
+        Job selected = job;
+        activeJob = job;
+        startForeground(NOTIFICATION_PROGRESS, progressNotification(job.attempt, false));
+        ConversationStore.IO.execute(() -> begin(selected));
         return START_STICKY;
     }
 
@@ -189,15 +193,18 @@ public final class ImageGenerationService extends Service {
     }
 
     private void begin(Job job) {
-        activeJob = job;
-        cancelled = false;
+        if (activeJob != job || cancelled) return;
         if (job.startedAt <= 0L) job.startedAt = SystemClock.elapsedRealtime();
         persist(job, true);
         if (wakeLock != null && !wakeLock.isHeld()) {
             wakeLock.acquire(30L * 60L * 1000L);
         }
         int attempt = Math.max(1, Math.min(MAX_ATTEMPTS, job.attempt));
-        startForeground(NOTIFICATION_PROGRESS, progressNotification(attempt, false));
+
+        if (job.sent) {
+            failPermanently(job, "上次提交结果未知，请先核对服务端记录");
+            return;
+        }
         startAttempt(attempt);
     }
 
@@ -207,6 +214,12 @@ public final class ImageGenerationService extends Service {
         job.attempt = attempt;
         persist(job, true);
         notifications.notify(NOTIFICATION_PROGRESS, progressNotification(attempt, false));
+        job.sent = true;
+        if (!getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                .putString(KEY_JOB, job.toJson().toString()).commit()) {
+            failPermanently(job, "任务状态无法保存");
+            return;
+        }
         updateProgressMessage(job, attempt);
         broadcast(STATE_RUNNING, job);
 
@@ -221,15 +234,18 @@ public final class ImageGenerationService extends Service {
                 job.prompt,
                 job.reference(),
                 new ImageGenerationOptions(job.size, job.quality),
-                new OpenAiClient.ImageListener() {
+                job.requestId, new OpenAiClient.ImageListener() {
                     @Override
                     public void onSuccess(OpenAiClient.ImageResult image) {
-                        mainHandler.post(() -> complete(job, image));
+                        ConversationStore.IO.execute(() -> complete(job, image));
                     }
 
                     @Override
-                    public void onError(String message) {
-                        mainHandler.post(() -> failedAttempt(job, message));
+                    public void onError(String message, boolean retry) {
+                        ConversationStore.IO.execute(() -> {
+                            if (retry) failedAttempt(job, message);
+                            else failPermanently(job, message);
+                        });
                     }
                 });
     }
@@ -251,6 +267,9 @@ public final class ImageGenerationService extends Service {
         activeHandle = null;
         if (job.attempt < MAX_ATTEMPTS) {
             int nextAttempt = job.attempt + 1;
+            job.sent = false;
+            job.attempt = nextAttempt;
+            persist(job, true);
             ChatMessage message = store.findMessage(job.conversationId, job.responseId);
             if (message != null) {
                 message.content = "生图失败，准备自动重试（" + nextAttempt + "/"
@@ -264,9 +283,9 @@ public final class ImageGenerationService extends Service {
                     NOTIFICATION_PROGRESS,
                     progressNotification(nextAttempt, true));
             broadcast(STATE_RETRYING, job);
-            long delaySeconds = job.attempt == 1 ? 2L : 5L;
+            long delaySeconds = nextAttempt == 2 ? 2L : 5L;
             executor.schedule(
-                    () -> mainHandler.post(() -> startAttempt(nextAttempt)),
+                    () -> ConversationStore.IO.execute(() -> { if (isCurrent(job)) startAttempt(nextAttempt); }),
                     delaySeconds,
                     TimeUnit.SECONDS);
             return;
@@ -298,7 +317,7 @@ public final class ImageGenerationService extends Service {
         activeHandle = null;
         ChatMessage message = store.findMessage(job.conversationId, job.responseId);
         if (message != null) {
-            message.content = "生图失败（已尝试 " + MAX_ATTEMPTS + " 次）：" + error;
+            message.content = "生图失败（已尝试 " + job.attempt + " 次）：" + error;
             message.error = true;
             message.retryable = true;
             message.meta = duration(job.startedAt);
@@ -481,6 +500,7 @@ public final class ImageGenerationService extends Service {
 
     @Override
     public void onDestroy() {
+        cancelled = true;
         if (activeHandle != null) activeHandle.cancel();
         releaseWakeLock();
         if (executor != null) executor.shutdownNow();
@@ -494,6 +514,8 @@ public final class ImageGenerationService extends Service {
         String size;
         String quality;
         String referenceJson;
+        String requestId = java.util.UUID.randomUUID().toString();
+        boolean sent;
         int attempt = 1;
         long startedAt;
 
@@ -522,6 +544,8 @@ public final class ImageGenerationService extends Service {
                 job.size = json.optString("size");
                 job.quality = json.optString("quality");
                 job.referenceJson = json.optString("reference");
+                job.sent = json.optBoolean("sent", true);
+                job.requestId = json.optString("request_id", job.requestId);
                 job.attempt = Math.max(1, json.optInt("attempt", 1));
                 job.startedAt = json.optLong("started_at", 0L);
                 return job.valid() ? job : null;
@@ -539,6 +563,8 @@ public final class ImageGenerationService extends Service {
                         .put("size", size)
                         .put("quality", quality)
                         .put("reference", referenceJson == null ? "" : referenceJson)
+                        .put("sent", sent)
+                        .put("request_id", requestId)
                         .put("attempt", attempt)
                         .put("started_at", startedAt);
             } catch (Exception ignored) {

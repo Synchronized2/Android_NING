@@ -25,7 +25,7 @@ final class AvatarAnimationAudit {
             for (int i = 0; i < catalog.size(); i++) {
                 AvatarCatalog.Avatar avatar = catalog.get(i);
                 if (!avatar.id.equals(selected) && !avatar.name.equals("Ping Hai")
-                        && !avatar.name.equals("Wanko") && !avatar.name.equals("miku")) continue;
+                        && !avatar.id.equals("hiyori") && !avatar.id.equals("local-1d4e47ba8e93")) continue;
                 Activity screen = test.startActivitySync(new Intent(test.getTargetContext(), AvatarLibraryActivity.class)
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                 try {
@@ -37,12 +37,28 @@ final class AvatarAnimationAudit {
                     });
                     Live2DAvatarView view = screen.findViewById(R.id.avatarLibraryPreview);
                     long deadline = SystemClock.uptimeMillis() + 30000;
+                    android.util.Log.i("NingAudit", "Loading " + avatar.name);
                     while (true) {
+                        boolean[] ready = {false};
+                        test.runOnMainSync(() -> ready[0] = view.isReadyForModel(avatar.id));
+                        if (!ready[0]) {
+                            if (SystemClock.uptimeMillis() > deadline) throw new AssertionError("Page timeout: " + avatar.name);
+                            SystemClock.sleep(150);
+                            continue;
+                        }
                         String value = js(view, "window.avatar ? window.avatar.diagnostics().animationFrames : 0");
                         if (!value.equals("null") && Integer.parseInt(value) > 5) break;
                         if (SystemClock.uptimeMillis() > deadline) throw new AssertionError("Model not animating: " + avatar.name);
                         SystemClock.sleep(200);
                     }
+                    test.runOnMainSync(() -> view.setRendering(false));
+                    SystemClock.sleep(250);
+                    String paused = js(view,"window.avatar.diagnostics().animationFrames");
+                    SystemClock.sleep(500);
+                    if (!paused.equals(js(view,"window.avatar.diagnostics().animationFrames")))
+                        throw new AssertionError("Hidden avatar still rendering: " + avatar.name);
+                    test.runOnMainSync(() -> view.setRendering(true));
+                    SystemClock.sleep(900);
                     js(view, "window.__refits=0;window.__oldMode=window.avatar.setViewMode;"
                             + "window.avatar.setViewMode=function(v){window.__refits++;window.__oldMode(v)};true");
                     for (String phase : new String[]{"idle", "thinking", "answering", "idle"}) {
@@ -56,7 +72,7 @@ final class AvatarAnimationAudit {
                         SystemClock.sleep(1400);
                         JSONObject after = new JSONObject(js(view, "window.avatar.diagnostics()"));
                         int frames = after.getInt("animationFrames") - before.getInt("animationFrames");
-                        if (!after.getString("phase").equals(phase) || frames < 5)
+                        if (!after.getString("phase").equals(phase) || frames < 5 || frames > (phase.equals("idle") ? 32 : 55))
                             throw new AssertionError(avatar.name + " frozen in " + phase + ": " + frames);
                         if (!js(view, "window.__refits").equals("0"))
                             throw new AssertionError("Animation state triggered viewport refit");

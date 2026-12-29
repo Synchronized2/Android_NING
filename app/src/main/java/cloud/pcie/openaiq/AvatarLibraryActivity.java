@@ -70,7 +70,6 @@ public final class AvatarLibraryActivity extends Activity {
         searchInput = findViewById(R.id.avatarSearchInput);
         ListView list = findViewById(R.id.avatarList);
         Spinner familySpinner = findViewById(R.id.avatarFamilySpinner);
-        styleLibrary(familySpinner);
 
         adapter = new AvatarAdapter();
         list.setAdapter(adapter);
@@ -214,8 +213,8 @@ public final class AvatarLibraryActivity extends Activity {
     private void updateViewToggle() {
         viewToggle.setSelected(fullBody);
         portraitButton.setSelected(!fullBody);
-        viewToggle.setTextColor(getColor(fullBody ? R.color.accent : R.color.text_secondary));
-        portraitButton.setTextColor(getColor(fullBody ? R.color.text_secondary : R.color.accent));
+        viewToggle.setTextColor(fullBody ? android.graphics.Color.WHITE : Lake.GREEN);
+        portraitButton.setTextColor(fullBody ? Lake.GREEN : android.graphics.Color.WHITE);
     }
 
     private void setFullBody(boolean value) {
@@ -236,24 +235,6 @@ public final class AvatarLibraryActivity extends Activity {
         portraitButton.setEnabled(enabled);
         viewToggle.setAlpha(enabled ? 1f : .45f);
         portraitButton.setAlpha(enabled ? 1f : .45f);
-    }
-
-    private void styleLibrary(Spinner familySpinner) {
-        findViewById(R.id.avatarLibraryHeader).setBackgroundResource(R.drawable.bg_header_cyber);
-        findViewById(R.id.avatarPreviewStage).setForeground(new AvatarPreviewFrame(this));
-        for (int id : new int[]{R.id.avatarBackButton, R.id.useAvatarButton,
-                R.id.libraryViewToggleButton, R.id.libraryPortraitButton}) {
-            Button button = findViewById(id);
-            button.setBackgroundTintList(null);
-            button.setBackground(new CyberPanelDrawable(this, id == R.id.useAvatarButton
-                    ? CyberPanelDrawable.Kind.PRIMARY : CyberPanelDrawable.Kind.CHOICE));
-            button.setTextColor(getColor(R.color.accent));
-        }
-        searchInput.setBackground(new CyberPanelDrawable(this, CyberPanelDrawable.Kind.INPUT));
-        familySpinner.setBackground(new CyberPanelDrawable(this, CyberPanelDrawable.Kind.ACTION));
-        currentLabel.setBackgroundResource(R.drawable.bg_status_pill);
-        currentLabel.setPadding(dp(10), dp(6), dp(10), dp(6));
-        currentLabel.setTextColor(getColor(R.color.cyber_mint));
     }
 
     private AvatarCatalog.Avatar focusedAvatar() {
@@ -318,7 +299,7 @@ public final class AvatarLibraryActivity extends Activity {
 
                 ImageView image = new ImageView(AvatarLibraryActivity.this);
                 image.setScaleType(ImageView.ScaleType.CENTER_CROP);
-                image.setBackgroundResource(R.drawable.bg_view_toggle);
+                image.setBackground(Lake.shape(AvatarLibraryActivity.this, Lake.SOFT, 15, 0));
                 image.setClipToOutline(true);
                 row.addView(image, new LinearLayout.LayoutParams(dp(60), dp(60)));
 
@@ -334,7 +315,8 @@ public final class AvatarLibraryActivity extends Activity {
                 name.setSingleLine(true);
                 name.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 name.setTextColor(getColor(R.color.text_primary));
-                name.setTextSize(15);
+                name.setTextSize(16);
+                name.setTypeface(null, android.graphics.Typeface.BOLD);
                 copy.addView(name, new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
@@ -364,9 +346,9 @@ public final class AvatarLibraryActivity extends Activity {
             holder.state.setText(avatar.id.equals(selectedId)
                     ? getString(R.string.avatar_in_use)
                     : avatar.id.equals(focusedId) ? getString(R.string.avatar_previewing) : "");
-            convertView.setBackground(new CyberPanelDrawable(AvatarLibraryActivity.this,
-                    CyberPanelDrawable.Kind.SECTION));
-            convertView.setSelected(avatar.id.equals(focusedId));
+            boolean focused = avatar.id.equals(focusedId);
+            convertView.setBackgroundResource(focused ? R.drawable.lake_selected : R.drawable.lake_card);
+            convertView.setSelected(focused);
             Bitmap bitmap = previews.get(avatar.preview);
             if (bitmap == null) {
                 bitmap = loadPreview(avatar.preview);
@@ -379,7 +361,7 @@ public final class AvatarLibraryActivity extends Activity {
         }
 
         private Bitmap loadPreview(String assetPath) {
-            try (InputStream input = getAssets().open("live2d/" + assetPath)) {
+            try (InputStream input = OfflineAssets.open(getAssets(), "live2d/" + assetPath)) {
                 BitmapFactory.Options options = new BitmapFactory.Options();
                 options.inSampleSize = 2;
                 return BitmapFactory.decodeStream(input, null, options);

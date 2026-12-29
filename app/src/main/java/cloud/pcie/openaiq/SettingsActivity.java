@@ -31,6 +31,9 @@ import java.util.concurrent.Executors;
 public final class SettingsActivity extends Activity {
     private static final int REQUEST_AVATAR = 51;
     private Switch sameServiceSwitch;
+    private Spinner chatProvider;
+    private EditText chatTokenInput;
+    private boolean showingQwenChat;
     private LinearLayout sharedConnectionContainer;
     private LinearLayout separateConnectionContainer;
     private EditText sharedBaseUrlInput;
@@ -51,6 +54,12 @@ public final class SettingsActivity extends Activity {
     private TextView chatModelsStatusText;
     private TextView imageModelsStatusText;
     private CheckBox autoSpeakCheck;
+    private Spinner asrProvider, ttsProvider, qwenVoice;
+    private EditText qwenKey;
+    private CheckBox qwenShowKey;
+    private CheckBox qwenOverride;
+    private String speechPreset;
+    private SeekBar qwenRate, qwenVolume, qwenPitch;
     private Spinner ttsVoiceSpinner;
     private Spinner ttsStyleSpinner;
     private CheckBox sharedShowKeyCheck;
@@ -84,6 +93,9 @@ public final class SettingsActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_settings);
+        linkSection(R.id.preferencesShortcut, R.id.preferencesSection);
+        linkSection(R.id.speechShortcut, R.id.speechSection);
+        linkSection(R.id.characterShortcut, R.id.characterSection);
         client = new OpenAiClient(getApplicationContext());
         voiceCatalogClient = new EdgeTtsClient(getApplicationContext());
 
@@ -158,6 +170,10 @@ public final class SettingsActivity extends Activity {
         imageApiKeyInput.setText(settings.imageApiKey);
         systemPromptInput.setText(settings.systemPrompt);
         autoSpeakCheck.setChecked(settings.autoSpeak);
+        ((EditText) findViewById(R.id.memoryInput)).setText(
+                getSharedPreferences("memory", MODE_PRIVATE).getString("preferences", ""));
+        ((CheckBox) findViewById(R.id.continuousVoiceCheck)).setChecked(
+                getSharedPreferences("voice_options", MODE_PRIVATE).getBoolean("continuous", false));
         avatarEnabledCheck.setChecked(settings.avatarEnabled);
         selectedAvatarId = settings.avatarId;
         ttsRateSeek.setProgress(settings.ttsRate + 100);
@@ -201,12 +217,16 @@ public final class SettingsActivity extends Activity {
         ttsRateSeek.setOnSeekBarChangeListener(seekListener);
         ttsVolumeSeek.setOnSeekBarChangeListener(seekListener);
         ttsPitchSeek.setOnSeekBarChangeListener(seekListener);
+        initSpeechProviders(settings.qwen, seekListener);
+        initChatProvider(settings.usesQwenChat());
         findViewById(R.id.cancelButton).setOnClickListener(view -> finish());
         findViewById(R.id.saveButton).setOnClickListener(view -> save());
     }
 
     @Override
     protected void onPause() {
+        setKeyVisible(qwenKey, false);
+        setShowKeyChecked(qwenShowKey, false);
         setKeyVisible(sharedApiKeyInput, false);
         setKeyVisible(chatApiKeyInput, false);
         setKeyVisible(imageApiKeyInput, false);
@@ -241,6 +261,17 @@ public final class SettingsActivity extends Activity {
             selectedAvatarId = AppSettings.load(this).avatarId;
             updateAvatarSelection();
         }
+    }
+
+    private void linkSection(int shortcut, int target) {
+        android.widget.ScrollView scroll = findViewById(R.id.settingsScroll);
+        View section = findViewById(target);
+        findViewById(shortcut).setOnClickListener(v -> {
+            scroll.getChildAt(0).requestFocus();
+            getSystemService(android.view.inputmethod.InputMethodManager.class)
+                    .hideSoftInputFromWindow(v.getWindowToken(), 0);
+            scroll.smoothScrollTo(0, section.getTop());
+        });
     }
 
     private void setVoiceAdapter(List<EdgeTtsClient.Voice> voices, String selectedVoice) {
@@ -329,6 +360,10 @@ public final class SettingsActivity extends Activity {
             public void onSuccess(List<EdgeTtsClient.Voice> voices) {
                 runOnUiThread(() -> {
                     voiceCatalogHandle = null;
+                    if (ttsProvider.getSelectedItemPosition() == 1) {
+                        refreshTtsVoicesButton.setEnabled(true);
+                        return;
+                    }
                     AppSettings.saveTtsVoiceCatalog(SettingsActivity.this, voices);
                     setVoiceAdapter(EdgeTtsClient.curatedVoices(), selected);
                     refreshTtsVoicesButton.setEnabled(true);
@@ -342,6 +377,7 @@ public final class SettingsActivity extends Activity {
                 runOnUiThread(() -> {
                     voiceCatalogHandle = null;
                     refreshTtsVoicesButton.setEnabled(true);
+                    if (ttsProvider.getSelectedItemPosition() == 1) return;
                     ttsStatusText.setText("获取人声失败：" + message);
                     ttsStatusText.setTextColor(getColor(R.color.warning));
                 });
@@ -356,14 +392,161 @@ public final class SettingsActivity extends Activity {
                 : avatar.name + " · 本地运行 · WebGL");
     }
 
+    private void initChatProvider(boolean useQwen) {
+        chatProvider = findViewById(R.id.chatProvider);
+        chatTokenInput = findViewById(R.id.chatTokenInput);
+        if (speechPreset.isEmpty()) chatTokenInput.setText(AppSettings.customChatToken(this));
+        String custom = "自定义服务";
+        String qwen = "Qwen · " + AppSettings.QWEN_CHAT_MODEL;
+        setStringSpinner(chatProvider, java.util.Arrays.asList(custom, qwen), useQwen ? qwen : custom);
+        updateChatProvider(useQwen);
+        chatProvider.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(android.widget.AdapterView<?> parent, View row, int pos, long id) {
+                updateChatProvider(pos == 1);
+            }
+            @Override public void onNothingSelected(android.widget.AdapterView<?> parent) { }
+        });
+    }
+
+    private boolean imageServiceChanged() {
+        return !valueOf(imageBaseUrlInput).equals(valueOf(sharedBaseUrlInput))
+                || !valueOf(imageApiKeyInput).equals(valueOf(sharedApiKeyInput));
+    }
+
+    private void updateChatProvider(boolean useQwen) {
+        if (showingQwenChat == useQwen) return;
+        if (activeHandle != null) {
+            activeHandle.cancel();
+            activeHandle = null;
+            setFetchButtonsEnabled(true);
+            sharedModelsStatusText.setText("");
+            chatModelsStatusText.setText("");
+            imageModelsStatusText.setText("");
+        }
+        if (sameServiceSwitch.isChecked()) {
+            // Keep the old shared node as the custom chat node if image credentials change.
+            if (useQwen) {
+                chatBaseUrlInput.setText(valueOf(sharedBaseUrlInput));
+                chatApiKeyInput.setText(valueOf(sharedApiKeyInput));
+                imageBaseUrlInput.setText(valueOf(sharedBaseUrlInput));
+                imageApiKeyInput.setText(valueOf(sharedApiKeyInput));
+                selectSpinnerValue(chatModelSpinner, selectedModel(sharedChatModelSpinner));
+                selectSpinnerValue(imageModelSpinner, selectedModel(sharedImageModelSpinner));
+            } else {
+                selectSpinnerValue(sharedImageModelSpinner, selectedModel(imageModelSpinner));
+                if (imageServiceChanged()) {
+                    sameServiceSwitch.setOnCheckedChangeListener(null);
+                    sameServiceSwitch.setChecked(false);
+                    sameServiceSwitch.setOnCheckedChangeListener((button, checked) ->
+                            updateConnectionMode(checked, true));
+                }
+            }
+        }
+        showingQwenChat = useQwen;
+        TextView note = findViewById(R.id.chatProviderNote);
+        note.setText(speechPreset.isEmpty()
+                ? "阿里云百炼 · 北京。请填写对话专用 Token Plan Key，生图和语音配置独立。"
+                : "阿里云百炼 · 北京 · 已配置 Token Plan。仅用于对话，生图和语音设置保持独立。");
+        note.setVisibility(useQwen ? View.VISIBLE : View.GONE);
+        chatTokenInput.setVisibility(useQwen && speechPreset.isEmpty() ? View.VISIBLE : View.GONE);
+        findViewById(R.id.sharingRow).setVisibility(useQwen ? View.GONE : View.VISIBLE);
+        findViewById(R.id.customChatSection).setVisibility(useQwen ? View.GONE : View.VISIBLE);
+        updateConnectionMode(!useQwen && sameServiceSwitch.isChecked(), false);
+    }
+
+    private void initSpeechProviders(QwenSpeech options, SeekBar.OnSeekBarChangeListener seekListener) {
+        asrProvider = findViewById(R.id.asrProvider);
+        ttsProvider = findViewById(R.id.ttsProvider);
+        qwenVoice = findViewById(R.id.qwenVoice);
+        qwenKey = findViewById(R.id.qwenKey);
+        qwenShowKey = findViewById(R.id.qwenShowKey);
+        qwenRate = findViewById(R.id.qwenRate);
+        qwenVolume = findViewById(R.id.qwenVolume);
+        qwenPitch = findViewById(R.id.qwenPitch);
+        speechPreset = AppSettings.tokenPlanPreset(this);
+        qwenOverride = findViewById(R.id.qwenOverride);
+        String custom = AppSettings.customSpeechKey(this);
+        qwenKey.setText(custom);
+        qwenOverride.setChecked(!custom.isEmpty());
+        qwenOverride.setOnCheckedChangeListener((button, checked) -> {
+            if (speechController.isActive()) speechController.stop();
+            updateSpeechControls();
+        });
+        configureKeyReveal(qwenKey, qwenShowKey);
+        setChoice(asrProvider, "原有识别 · 录音上传", "Qwen · 实时转写", options.asr);
+        setChoice(ttsProvider, "Edge TTS", "Qwen · 流式合成", options.tts);
+        setChoice(qwenVoice, "龙安灵心 · 女声 · 知心温暖", "龙安鲁风 · 男声 · 明亮开朗",
+                QwenSpeech.MALE.equals(options.voice));
+        qwenRate.setProgress(options.rate - 50);
+        qwenVolume.setProgress(options.volume);
+        qwenPitch.setProgress(options.pitch - 50);
+        qwenRate.setOnSeekBarChangeListener(seekListener);
+        qwenVolume.setOnSeekBarChangeListener(seekListener);
+        qwenPitch.setOnSeekBarChangeListener(seekListener);
+        updateTtsLabels();
+        updateSpeechControls();
+    }
+
+    private void setChoice(Spinner spinner, String first, String second, boolean useSecond) {
+        setStringSpinner(spinner, java.util.Arrays.asList(first, second), useSecond ? second : first);
+        spinner.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(android.widget.AdapterView<?> parent, View row, int pos, long id) {
+                if (speechController.isActive()) speechController.stop();
+                updateSpeechControls();
+            }
+            @Override public void onNothingSelected(android.widget.AdapterView<?> parent) { }
+        });
+    }
+
+    private void updateSpeechControls() {
+        boolean qtts = ttsProvider.getSelectedItemPosition() == 1;
+        boolean any = qtts || asrProvider.getSelectedItemPosition() == 1;
+        findViewById(R.id.qwenCredentials).setVisibility(any ? View.VISIBLE : View.GONE);
+        findViewById(R.id.qwenControls).setVisibility(qtts ? View.VISIBLE : View.GONE);
+        findViewById(R.id.edgeControls).setVisibility(qtts ? View.GONE : View.VISIBLE);
+        findViewById(R.id.edgeNote).setVisibility(qtts ? View.GONE : View.VISIBLE);
+        boolean preset = !speechPreset.isEmpty();
+        boolean manual = !preset || qwenOverride.isChecked();
+        findViewById(R.id.qwenPresetLabel).setVisibility(preset && !manual ? View.VISIBLE : View.GONE);
+        qwenOverride.setVisibility(preset ? View.VISIBLE : View.GONE);
+        findViewById(R.id.qwenManual).setVisibility(manual ? View.VISIBLE : View.GONE);
+        if (!any || !manual) {
+            setKeyVisible(qwenKey, false);
+            setShowKeyChecked(qwenShowKey, false);
+        }
+        ttsStatusText.setTextColor(getColor(R.color.text_secondary));
+        ttsStatusText.setText(qtts ? "支持普通话和英语" : getString(R.string.tts_curated_note));
+    }
+
+    private String customSpeechKey() {
+        return speechPreset.isEmpty() || qwenOverride.isChecked() ? valueOf(qwenKey) : "";
+    }
+
+    private QwenSpeech speechOptions(boolean preview) {
+        String custom = customSpeechKey();
+        // Only resolve the device preset in memory. It never enters an editable or revealable field.
+        String key = preview && !qwenOverride.isChecked() ? speechPreset : custom;
+        return new QwenSpeech(asrProvider.getSelectedItemPosition() == 1,
+                ttsProvider.getSelectedItemPosition() == 1, key,
+                qwenVoice.getSelectedItemPosition() == 1 ? QwenSpeech.MALE : QwenSpeech.FEMALE,
+                qwenRate.getProgress() + 50, qwenVolume.getProgress(), qwenPitch.getProgress() + 50);
+    }
+
     private void toggleTtsPreview() {
         if (previewMessage != null && speechController.isActive(previewMessage)) {
             speechController.stop();
             return;
         }
+        if (ttsProvider.getSelectedItemPosition() == 1 && speechOptions(true).key.isEmpty()) {
+            qwenKey.setError("请填写 Token Plan Key 后试听");
+            qwenKey.requestFocus();
+            return;
+        }
+        ttsStatusText.setTextColor(getColor(R.color.text_secondary));
         previewMessage = new ChatMessage(
                 ChatMessage.ROLE_ASSISTANT,
-                "你好，这是 NING 的 Edge TTS 音色试听。Welcome to NING.");
+                ttsProvider.getSelectedItemPosition() == 1 ? "你好，我是 NING。今天想和我聊些什么？"
+                        : "你好，这是 NING 的 Edge TTS 音色试听。Welcome to NING.");
         speechController.speak(previewMessage, currentSettingsForTts());
     }
 
@@ -389,10 +572,15 @@ public final class SettingsActivity extends Activity {
                 ttsVolumeSeek.getProgress() - 100,
                 ttsPitchSeek.getProgress() - 100,
                 avatarEnabledCheck.isChecked(),
-                selectedAvatarId);
+                selectedAvatarId).withSpeech(speechOptions(true));
     }
 
     private void updateTtsLabels() {
+        if (qwenRate != null) {
+            ((TextView) findViewById(R.id.qwenRateLabel)).setText("语速  " + (qwenRate.getProgress() + 50) + "%");
+            ((TextView) findViewById(R.id.qwenVolumeLabel)).setText("音量  " + qwenVolume.getProgress());
+            ((TextView) findViewById(R.id.qwenPitchLabel)).setText("音调  " + (qwenPitch.getProgress() + 50) + "%");
+        }
         ttsRateLabel.setText(getString(R.string.tts_rate, ttsRateSeek.getProgress() - 100));
         ttsVolumeLabel.setText(getString(R.string.tts_volume, ttsVolumeSeek.getProgress() - 100));
         ttsPitchLabel.setText(getString(R.string.tts_pitch, ttsPitchSeek.getProgress() - 100));
@@ -500,24 +688,37 @@ public final class SettingsActivity extends Activity {
     }
 
     private void save() {
-        boolean sameService = sameServiceSwitch.isChecked();
-        if (sameService && !validateOptionalUrl(sharedBaseUrlInput)) {
+        if (!speechPreset.isEmpty() && qwenOverride.isChecked() && valueOf(qwenKey).isEmpty()
+                && (asrProvider.getSelectedItemPosition() == 1 || ttsProvider.getSelectedItemPosition() == 1)) {
+            qwenKey.setError("请填写自己的 Key 或取消勾选以使用已配置的服务");
+            qwenKey.requestFocus();
             return;
         }
-        if (!sameService && (!validateOptionalUrl(chatBaseUrlInput)
+        if (showingQwenChat && speechPreset.isEmpty() && valueOf(chatTokenInput).isEmpty()) {
+            chatTokenInput.setError("请填写 Token Plan Key 或切回自定义服务");
+            chatTokenInput.requestFocus();
+            return;
+        }
+        boolean sameService = sameServiceSwitch.isChecked() && (!showingQwenChat || !imageServiceChanged());
+        if (showingQwenChat && !validateOptionalUrl(imageBaseUrlInput)) return;
+        if (!showingQwenChat && sameService && !validateOptionalUrl(sharedBaseUrlInput)) {
+            return;
+        }
+        if (!showingQwenChat && !sameService && (!validateOptionalUrl(chatBaseUrlInput)
                 || !validateOptionalUrl(imageBaseUrlInput))) {
             return;
         }
 
         String chatModel = selectedChatModel();
-        String imageModel = selectedImageModel();
+        String imageModel = showingQwenChat ? selectedModel(imageModelSpinner) : selectedImageModel();
         String chatBaseUrl = sameService ? valueOf(sharedBaseUrlInput) : valueOf(chatBaseUrlInput);
         String chatApiKey = sameService ? valueOf(sharedApiKeyInput) : valueOf(chatApiKeyInput);
         String imageBaseUrl = sameService ? chatBaseUrl : valueOf(imageBaseUrlInput);
         String imageApiKey = sameService ? chatApiKey : valueOf(imageApiKeyInput);
         Runnable persist = () -> persistSettings(sameService, chatBaseUrl, chatApiKey,
                 imageBaseUrl, imageApiKey, chatModel, imageModel, valueOf(systemPromptInput));
-        boolean hasApiKey = !chatApiKey.isEmpty() || !imageApiKey.isEmpty();
+        boolean hasApiKey = !chatApiKey.isEmpty() || !imageApiKey.isEmpty() || !customSpeechKey().isEmpty()
+                || !valueOf(chatTokenInput).isEmpty();
         if (hasApiKey && !AppSettings.hasKeyViewPassword(this)) {
             showCreateKeyPasswordDialog(persist);
         } else {
@@ -561,7 +762,12 @@ public final class SettingsActivity extends Activity {
                     ttsVolumeSeek.getProgress() - 100,
                     ttsPitchSeek.getProgress() - 100,
                     avatarEnabledCheck.isChecked(),
-                    selectedAvatarId).save(this);
+                    selectedAvatarId).withSpeech(speechOptions(false))
+                    .save(this, showingQwenChat, valueOf(chatTokenInput));
+            getSharedPreferences("memory", MODE_PRIVATE).edit().putString("preferences",
+                    ((EditText) findViewById(R.id.memoryInput)).getText().toString().trim()).apply();
+            getSharedPreferences("voice_options", MODE_PRIVATE).edit()
+                    .putBoolean("continuous", ((CheckBox) findViewById(R.id.continuousVoiceCheck)).isChecked()).apply();
             Toast.makeText(this, "配置已保存", Toast.LENGTH_SHORT).show();
             setResult(RESULT_OK);
             finish();

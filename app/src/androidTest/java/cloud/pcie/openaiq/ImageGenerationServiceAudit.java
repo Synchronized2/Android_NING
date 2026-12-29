@@ -18,17 +18,15 @@ final class ImageGenerationServiceAudit {
     }
 
     void run() throws Exception {
-        File history = new File(context.getFilesDir(), "conversation_history.json");
-        File backup = new File(context.getFilesDir(), "conversation_history.json.bak");
-        boolean existed = history.isFile();
-        byte[] originalHistory = existed ? Files.readAllBytes(history.toPath()) : null;
-        byte[] originalBackup = backup.isFile() ? Files.readAllBytes(backup.toPath()) : null;
+        if (!android.os.Build.FINGERPRINT.contains("generic") && !android.os.Build.MODEL.contains("sdk"))
+            throw new IllegalStateException("仅限隔离模拟器");
+        ConversationStore store = new ConversationStore(context);
+        String previous = store.activeConversationId();
+        String conversationId = ConversationStore.newId();
         AppSettings original = AppSettings.load(context);
         try {
             ImageGenerationService.cancel(context);
             waitForStopped(5_000L);
-            Files.deleteIfExists(history.toPath());
-            Files.deleteIfExists(backup.toPath());
 
             AppSettings failing = new AppSettings(
                     false,
@@ -49,13 +47,12 @@ final class ImageGenerationServiceAudit {
                     original.avatarId);
             failing.save(context);
 
-            ConversationStore store = new ConversationStore(context);
+
             ArrayList<ChatMessage> messages = new ArrayList<>();
             messages.add(new ChatMessage(ChatMessage.ROLE_USER, "后台重试测试"));
             ChatMessage retryResponse = imageResponse("测试图片");
             messages.add(retryResponse);
-            store.save(messages);
-            String conversationId = store.activeConversationId();
+            store.save(conversationId, messages, true, null);
             ImageGenerationService.start(context, conversationId, retryResponse, null);
             waitForStopped(20_000L);
             ChatMessage failed = store.findMessage(conversationId, retryResponse.id);
@@ -68,7 +65,7 @@ final class ImageGenerationServiceAudit {
             messages.add(new ChatMessage(ChatMessage.ROLE_USER, "后台停止测试"));
             ChatMessage cancelResponse = imageResponse("停止测试图片");
             messages.add(cancelResponse);
-            store.save(messages);
+            store.save(conversationId, messages, false, null);
             ImageGenerationService.start(context, conversationId, cancelResponse, null);
             waitForRunning(5_000L);
             ImageGenerationService.cancel(context);
@@ -80,10 +77,8 @@ final class ImageGenerationServiceAudit {
             ImageGenerationService.cancel(context);
             waitForStopped(5_000L);
             original.save(context);
-            Files.deleteIfExists(history.toPath());
-            Files.deleteIfExists(backup.toPath());
-            if (originalHistory != null) Files.write(history.toPath(), originalHistory);
-            if (originalBackup != null) Files.write(backup.toPath(), originalBackup);
+            store.deleteConversation(conversationId);
+            if (!previous.isEmpty()) store.selectConversation(previous);
         }
     }
 

@@ -64,7 +64,10 @@ final class SpeechController {
         final int index;
         final String text;
         int attempt;
+        long sentAt;
         EdgeTtsClient.Handle request;
+        QwenTts qwen;
+        boolean audible;
         File file;
 
         Job(int index, String text) {
@@ -90,6 +93,17 @@ final class SpeechController {
     private int nextJobIndex;
     private int nextPlayIndex;
     private int generation;
+    private long startedAt;
+    private long meanLatency;
+    private boolean firstScheduled;
+    private final Runnable flushFirst = () -> {
+        if (streaming && generating && nextJobIndex == 0 && !streamBuffer.isEmpty()) {
+            ChunkResult first = takeSpeechChunks(streamBuffer, true);
+            streamBuffer = "";
+            enqueueChunks(first.chunks);
+            pumpSynthesis(generation);
+        }
+    };
     private ChatMessage notifiedMessage;
     private State notifiedState;
     private int notifiedAttempt;
@@ -142,7 +156,11 @@ final class SpeechController {
             return;
         }
         receivedText = true;
-        ChunkResult parsed = takeSpeechChunks(streamBuffer + delta, false);
+        ChunkResult parsed = streamChunks(streamBuffer + delta, nextJobIndex == 0);
+        if (!firstScheduled && nextJobIndex == 0) {
+            firstScheduled = true;
+            mainHandler.postDelayed(flushFirst, activeSettings.qwen.tts ? 240L : 750L);
+        }
         streamBuffer = parsed.rest;
         enqueueChunks(parsed.chunks);
         pumpSynthesis(generation);
@@ -176,6 +194,8 @@ final class SpeechController {
         stopInternal(false);
         activeMessage = message;
         activeSettings = settings;
+        startedAt = android.os.SystemClock.elapsedRealtime();
+        firstScheduled = false;
         streaming = stream;
         generating = stream;
         generation++;
@@ -186,7 +206,7 @@ final class SpeechController {
         if (!isCurrent(currentGeneration)) {
             return;
         }
-        while (!queue.isEmpty() && preparing.size() + ready.size() < PREFETCH_LIMIT) {
+        while (!queue.isEmpty() && preparing.size() + ready.size() < prefetch(meanLatency)) {
             Job job = new Job(nextJobIndex++, queue.removeFirst());
             preparing.put(job.index, job);
             startAttempt(job, currentGeneration);
@@ -200,8 +220,13 @@ final class SpeechController {
             return;
         }
         job.attempt++;
-        if (player == null && job.index == nextPlayIndex) {
+        job.sentAt = android.os.SystemClock.elapsedRealtime();
+        if (player == null && activeJob == null && job.index == nextPlayIndex) {
             notifyState(activeMessage, State.PREPARING, job.attempt);
+        }
+        if (activeSettings.qwen.tts) {
+            startQwen(job, currentGeneration);
+            return;
         }
         job.request = client.synthesize(
                 speechText(job.text),
@@ -224,13 +249,66 @@ final class SpeechController {
                 });
     }
 
+    private void startQwen(Job job, int token) {
+        if (activeSettings.qwen.key.isEmpty()) {
+            failSpeech("请在语音设置中填写 Token Plan Key");
+            return;
+        }
+        int attempt = job.attempt;
+        job.qwen = new QwenTts(activeSettings.qwen, speechText(job.text), new QwenTts.Listener() {
+            private boolean current() {
+                return isCurrent(token) && job.attempt == attempt && job.qwen != null;
+            }
+
+            public void buffered() {
+                if (current()) handlePrepared(job, null, token);
+            }
+
+            public void playing() {
+                if (!current() || activeJob != job) return;
+                job.audible = true;
+                listener.onPlaybackText(activeMessage, job.text);
+                notifyState(activeMessage, State.PLAYING, job.attempt);
+            }
+
+            public void drained() {
+                if (current()) completePlayback(job, token);
+            }
+
+            public void failed(String reason) {
+                if (!current()) return;
+                // Never replay a partially spoken segment.
+                if (job.audible) { failSpeech(reason); return; }
+                if (activeJob == job) {
+                    activeJob = null;
+                    nextPlayIndex = job.index;
+                }
+                ready.remove(job.index);
+                job.qwen = null;
+                preparing.put(job.index, job);
+                handleAttemptFailure(job, token, reason);
+            }
+        });
+        job.qwen.start();
+    }
+
+    private void failSpeech(String reason) {
+        ChatMessage message = activeMessage;
+        stopInternal(false);
+        listener.onFailure(message, reason);
+    }
+
     private void handlePrepared(Job job, File file, int currentGeneration) {
         if (!isCurrent(currentGeneration) || preparing.get(job.index) != job) {
-            file.delete();
+            if (file != null) file.delete();
             return;
         }
         job.request = null;
         job.file = file;
+        long latency = android.os.SystemClock.elapsedRealtime() - job.sentAt;
+        meanLatency = meanLatency == 0 ? latency : (meanLatency * 3 + latency) / 4;
+        if (job.index == 0) android.util.Log.i("NingVoice", "first audio ms="
+                + (android.os.SystemClock.elapsedRealtime() - startedAt) + ", synth ms=" + latency);
         preparing.remove(job.index);
         ready.put(job.index, job);
         pumpPlayback(currentGeneration);
@@ -279,7 +357,8 @@ final class SpeechController {
         }
         nextPlayIndex++;
         activeJob = job;
-        play(job, currentGeneration);
+        if (job.qwen != null) job.qwen.play();
+        else play(job, currentGeneration);
         // The active segment no longer counts toward the three future prefetched segments.
         pumpSynthesis(currentGeneration);
     }
@@ -405,6 +484,10 @@ final class SpeechController {
         if (job == null) {
             return;
         }
+        if (job.qwen != null) {
+            job.qwen.cancel();
+            job.qwen = null;
+        }
         if (job.request != null) {
             job.request.cancel();
             job.request = null;
@@ -413,6 +496,24 @@ final class SpeechController {
             job.file.delete();
             job.file = null;
         }
+    }
+
+    static int prefetch(long ms) {
+        return ms > 0 && ms < 450 ? 2 : PREFETCH_LIMIT;
+    }
+
+    static ChunkResult streamChunks(String value, boolean first) {
+        if (!first) return takeSpeechChunks(value, false);
+        Matcher pause = Pattern.compile("[。，、！？；：!?;，,\\n]+").matcher(value);
+        while (pause.find()) {
+            String prefix = value.substring(0, pause.end());
+            if (NON_CONTENT.matcher(speechText(prefix)).replaceAll("").length() < 6) continue;
+            ChunkResult head = takeSpeechChunks(prefix, true);
+            ChunkResult tail = takeSpeechChunks(value.substring(pause.end()), false);
+            head.chunks.addAll(tail.chunks);
+            return new ChunkResult(head.chunks, tail.rest);
+        }
+        return takeSpeechChunks(value, false);
     }
 
     static ChunkResult takeSpeechChunks(String value, boolean finish) {

@@ -24,6 +24,31 @@ public final class Live2DAvatarView extends WebView {
 
     private Listener listener;
     private boolean pageLoaded;
+    private boolean visibleStage = true;
+    private boolean paused;
+
+    void setRendering(boolean enabled) {
+        if (visibleStage == enabled) return;
+        visibleStage = enabled;
+        applyRendering();
+    }
+
+    private void applyRendering() {
+        evaluate("window.avatar&&window.avatar.setRendering(" + (visibleStage && !paused) + ");");
+    }
+
+    @Override public void onPause() {
+        paused = true;
+        applyRendering();
+        super.onPause();
+    }
+
+    @Override public void onResume() {
+        super.onResume();
+        paused = false;
+        applyRendering();
+    }
+
     private String pendingState = "idle";
     private boolean pendingSpeaking;
     private String pendingViewMode = "portrait";
@@ -68,7 +93,7 @@ public final class Live2DAvatarView extends WebView {
                 }
                 String assetPath = path.substring(1);
                 try {
-                    InputStream input = getContext().getAssets().open(assetPath);
+                    InputStream input = OfflineAssets.open(getContext().getAssets(), assetPath);
                     return new WebResourceResponse(mimeType(assetPath), "UTF-8", input);
                 } catch (Exception ignored) {
                     return new WebResourceResponse("text/plain", "UTF-8", null);
@@ -77,6 +102,7 @@ public final class Live2DAvatarView extends WebView {
 
             @Override
             public void onPageFinished(WebView view, String url) {
+                if (!modelId.equals(Uri.parse(url).getQueryParameter("model"))) return;
                 pageLoaded = true;
                 applyState();
             }
@@ -103,7 +129,9 @@ public final class Live2DAvatarView extends WebView {
     }
 
     private void loadModelPage() {
-        loadUrl(ASSET_ORIGIN + "live2d/index.html?model=" + Uri.encode(modelId));
+        android.app.ActivityManager manager = getContext().getSystemService(android.app.ActivityManager.class);
+        loadUrl(ASSET_ORIGIN + "live2d/index.html?model=" + Uri.encode(modelId)
+                + (manager != null && manager.isLowRamDevice() ? "&lowRam=1" : ""));
     }
 
     private static String mimeType(String path) {
@@ -142,6 +170,7 @@ public final class Live2DAvatarView extends WebView {
     }
 
     private void applyState() {
+        applyRendering();
         applyAnimationState();
         applyViewMode();
     }

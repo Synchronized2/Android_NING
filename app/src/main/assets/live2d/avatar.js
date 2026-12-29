@@ -35,6 +35,11 @@
   let legacyFramingExclusions = new Set();
   let legacyAspectX = 1;
   let animationFrames = 0;
+  let rendering = true, disposed = false, raf = 0, due = 0, previous = 0;
+  let order = [];
+  const lowRam = new URLSearchParams(location.search).get("lowRam") === "1";
+  const pixelRatio = Math.min(lowRam ? 1.25 : 2, window.devicePixelRatio || 1);
+  const parameterCache = new Map();
 
   const vertexShader = `
     attribute vec2 aPosition;
@@ -246,7 +251,7 @@
   }
 
   function resize() {
-    const ratio = Math.min(2, window.devicePixelRatio || 1);
+    const ratio = pixelRatio;
     const width = Math.max(1, Math.round(canvas.clientWidth * ratio));
     const height = Math.max(1, Math.round(canvas.clientHeight * ratio));
     if (canvas.width !== width || canvas.height !== height) {
@@ -372,11 +377,12 @@
       antialias: true,
       autoDensity: true,
       preserveDrawingBuffer: true,
-      resolution: Math.min(window.devicePixelRatio || 1, 2),
+      resolution: pixelRatio,
+      autoStart: false,
     });
     legacyAvatar = await window.PIXI.live2d.Live2DModel.from(selected.manifest, {
       autoInteract: false,
-      autoUpdate: true,
+      autoUpdate: false,
     });
     legacyApp.stage.addChild(legacyAvatar);
     legacyAvatar.internalModel.on("beforeModelUpdate", () => {
@@ -410,11 +416,15 @@
 
   function setParameter(id, value, weight) {
     // Some Cubism 3 exports retain the Cubism 2 parameter naming convention.
-    const legacyId = id.replace(/([A-Z])([A-Z][a-z])/g, "$1_$2")
-      .replace(/([a-z])([A-Z])/g, "$1_$2").toUpperCase();
-    const mappedId = parameterAliases[id] || id;
-    const index = parameterIndex.has(mappedId) ? parameterIndex.get(mappedId) : parameterIndex.get(legacyId);
-    if (index === undefined) return;
+    let index = parameterCache.get(id);
+    if (index === undefined) {
+      const legacyId = id.replace(/([A-Z])([A-Z][a-z])/g, "$1_$2")
+        .replace(/([a-z])([A-Z])/g, "$1_$2").toUpperCase();
+      const mapped = parameterAliases[id] || id;
+      index = parameterIndex.get(mapped) ?? parameterIndex.get(legacyId) ?? -1;
+      parameterCache.set(id, index);
+    }
+    if (index < 0) return;
     const parameters = model.parameters;
     const blend = weight === undefined ? 1 : weight;
     const next = parameters.values[index] * (1 - blend) + value * blend;
@@ -508,8 +518,31 @@
     gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
   }
 
+  function schedule() {
+    if (rendering && !document.hidden && !disposed) {
+      if (!raf) raf = requestAnimationFrame(frame);
+    } else {
+      cancelAnimationFrame(raf);
+      raf = due = previous = 0;
+    }
+  }
+
   function frame(now) {
-    if (model) {
+    raf = 0;
+    if (!rendering || document.hidden || disposed) return;
+    schedule();
+    const fps = state.gestureAt && now - state.gestureAt < 900 ? 60 :
+      state.speaking || state.phase !== "idle" ? 30 : 15;
+    const interval = 1000 / fps;
+    if (due > now + interval) due = now;
+    if (now + 1 < due) return;
+    due = (due && now - due < interval ? due : now) + interval;
+    const delta = previous ? Math.min(100, now - previous) : interval;
+    previous = now;
+    if (legacyAvatar) {
+      legacyAvatar.update(delta);
+      legacyApp.render();
+    } else if (model && textures.length) {
       resize();
       updateParameters(now);
       gl.viewport(0, 0, canvas.width, canvas.height);
@@ -518,8 +551,8 @@
       gl.useProgram(program);
       gl.uniform4fv(locations.transform, transform);
       const drawables = model.drawables;
-      const order = Array.from({ length: drawables.count }, (_, index) => index)
-        .sort((left, right) => drawables.renderOrders[left] - drawables.renderOrders[right]);
+      if (order.length !== drawables.count) order = Array.from({ length: drawables.count }, (_, i) => i);
+      order.sort((left, right) => drawables.renderOrders[left] - drawables.renderOrders[right]);
       for (const index of order) {
         if (excludedDrawables.has(index)
             || !runtime.Utils.hasIsVisibleBit(drawables.dynamicFlags[index])
@@ -539,8 +572,22 @@
       drawables.resetDynamicFlags();
       animationFrames++;
     }
-    requestAnimationFrame(frame);
   }
+
+  document.addEventListener("visibilitychange", schedule);
+  window.addEventListener("pagehide", event => {
+    if (event.persisted) return;
+    disposed = true;
+    schedule();
+    if (legacyApp) legacyApp.destroy(false, {children:true, texture:true, baseTexture:true});
+    if (gl) {
+      textures.forEach(texture => gl.deleteTexture(texture));
+      [positionBuffer, uvBuffer, indexBuffer].forEach(buffer => { if (buffer) gl.deleteBuffer(buffer); });
+      if (program) gl.deleteProgram(program);
+      if (model) model.release();
+      if (moc) moc._release();
+    }
+  });
 
   async function initialize() {
     const catalog = JSON.parse(await loadAsset("catalog.json", "text"));
@@ -621,6 +668,7 @@
       }
       return { phase:state.phase, animationFrames, bounds: model ? visibleBounds() : null, transform, viewport:[canvas.clientWidth,canvas.clientHeight] };
     },
+    setRendering(enabled) { rendering = Boolean(enabled); schedule(); },
     setState(value) { state.phase = String(value || "idle"); },
     setSpeaking(value) { state.speaking = Boolean(value); },
     setViewMode(value) {
@@ -635,6 +683,6 @@
     triggerGesture() { state.gestureAt = performance.now(); },
   };
 
-  requestAnimationFrame(frame);
+  schedule();
   initialize().catch(error => report("onError", String(error && error.message || error)));
 })();

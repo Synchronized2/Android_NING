@@ -3,7 +3,7 @@
     <string name="app_name">NING</string>
     <string name="title_chat">NING</string>
     <string name="open_settings">打开设置</string>
-    <string name="title_settings">MODEL NODE // SETTINGS</string>
+    <string name="title_settings">设置</string>
     <string name="settings">设置</string>
     <string name="conversation_history">历史对话</string>
     <string name="new_conversation">新对话</string>
@@ -96,7 +96,7 @@
     <string name="voice_permission_denied">需要麦克风权限才能进行语音对话</string>
     <string name="voice_no_match">没有识别到语音，请重试</string>
     <string name="voice_failed">语音识别失败：%1$s</string>
-    <string name="connection_title">连接</string>
+    <string name="connection_title">服务与模型</string>
     <string name="use_same_service">使用相同服务</string>
     <string name="use_same_service_summary">对话与生图共用一组连接</string>
     <string name="chat_service">对话服务</string>
@@ -156,4 +156,7 @@
     <string name="next_image">下一张</string>
     <string name="previous_image_symbol">‹</string>
     <string name="next_image_symbol">›</string>
+    <string name="lake_back">返回</string>
+    <string name="lake_preferences">对话偏好</string>
+    <string name="lake_gallery">作品库</string>
 </resources>

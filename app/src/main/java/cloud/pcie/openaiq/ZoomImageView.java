@@ -103,9 +103,9 @@ public final class ZoomImageView extends ImageView {
         dragging = false;
         displayMatrix.reset();
         setImageMatrix(displayMatrix);
-        setImageURI(null);
-        setImageURI(uri);
-        post(() -> {
+        setImageDrawable(null);
+        ChatImages.load(this, uri, 2048, 2048, bitmap -> {
+            setImageBitmap(bitmap);
             currentScale = 1f;
             configureBaseMatrix();
         });

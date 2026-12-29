@@ -9,7 +9,7 @@ import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.BaseAdapter;
+import androidx.recyclerview.widget.RecyclerView;
 import android.widget.Button;
 import android.widget.ImageButton;
 import android.widget.ImageView;
@@ -20,11 +20,12 @@ import java.util.List;
 import java.io.File;
 import java.io.InputStream;
 
-final class MessageAdapter extends BaseAdapter {
+final class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Holder> {
     interface Actions {
         void onRetry(int position);
         void onOpenImage(ChatMessage message);
         void onDownloadImage(ChatMessage message);
+        void onDrawFrom(ChatMessage message);
         void onDelete(ChatMessage message);
         void onSpeak(ChatMessage message);
         boolean isSpeaking(ChatMessage message);
@@ -40,27 +41,35 @@ final class MessageAdapter extends BaseAdapter {
         this.actions = actions;
     }
 
-    @Override
-    public int getCount() {
-        return messages.size();
+    static final class Holder extends RecyclerView.ViewHolder {
+        TextView text;
+        String id;
+        Holder(LinearLayout row) { super(row); }
     }
 
-    @Override
-    public ChatMessage getItem(int position) {
-        return messages.get(position);
+    @Override public int getItemCount() { return messages.size(); }
+
+    @Override public Holder onCreateViewHolder(ViewGroup parent, int type) {
+        LinearLayout row = new LinearLayout(context);
+        row.setLayoutParams(new RecyclerView.LayoutParams(-1, -2));
+        return new Holder(row);
     }
 
-    @Override
-    public long getItemId(int position) {
-        return position;
+    @Override public void onBindViewHolder(Holder holder, int position, List<Object> payloads) {
+        ChatMessage message = messages.get(position);
+        if (!payloads.isEmpty() && holder.text != null && message.id.equals(holder.id)) {
+            holder.text.setText(message.content);
+        } else onBindViewHolder(holder, position);
     }
 
-    @Override
-    public View getView(int position, View convertView, ViewGroup parent) {
-        ChatMessage message = getItem(position);
+    @Override public void onBindViewHolder(Holder holder, int position) {
+        ChatMessage message = messages.get(position);
+        holder.id = message.id;
+        holder.text = null;
+        LinearLayout row = (LinearLayout) holder.itemView;
+        row.removeAllViews();
         boolean user = ChatMessage.ROLE_USER.equals(message.role);
 
-        LinearLayout row = new LinearLayout(context);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setPadding(rd(14), rd(5), rd(14), rd(5));
         row.setGravity((user ? Gravity.END : Gravity.START) | Gravity.TOP);
@@ -68,17 +77,10 @@ final class MessageAdapter extends BaseAdapter {
         LinearLayout bubble = new LinearLayout(context);
         bubble.setOrientation(LinearLayout.VERTICAL);
         bubble.setPadding(rd(14), rd(11), rd(14), rd(11));
-        int avatarSize = rd(40);
-        int avatarGap = rd(10);
-        int rowWidth = parent.getWidth() > 0 ? parent.getWidth()
-                : parent.getResources().getDisplayMetrics().widthPixels;
-        int contentMaxWidth = Math.max(1, rowWidth - row.getPaddingLeft()
-                - row.getPaddingRight() - avatarSize - avatarGap
-                - bubble.getPaddingLeft() - bubble.getPaddingRight() - sx(12));
-        if (!user && !message.hasGeneratedImage()) {
-            bubble.setMinimumWidth(Math.min(rd(180), contentMaxWidth));
-        }
-        bubble.setBackground(new CyberBubbleDrawable(context, user));
+        int rowWidth = row.getWidth() > 0 ? row.getWidth()
+                : row.getResources().getDisplayMetrics().widthPixels;
+        int contentMaxWidth = Math.max(1, (int)(rowWidth*.87f) - bubble.getPaddingLeft() - bubble.getPaddingRight());
+        bubble.setBackground(Lake.bubble(context, user));
         bindDeleteOnLongPress(bubble, message);
 
         String displayContent = message.content;
@@ -101,26 +103,30 @@ final class MessageAdapter extends BaseAdapter {
             text.setIncludeFontPadding(true);
             text.setTextIsSelectable(true);
             text.setLineSpacing(0, 1.08f);
-            text.setTextColor(context.getColor(
-                    message.error ? R.color.warning : R.color.text_primary));
-            if (!message.error && !user) text.setTextColor(0xFFB9DEFA);
+            text.setTextColor(user ? 0xffffffff : message.error ? 0xffa03b2a : Lake.INK);
             text.setTypeface(
                     Typeface.DEFAULT,
                     message.error ? Typeface.ITALIC : Typeface.NORMAL);
             text.setMaxWidth(Math.min(Math.round(rowWidth * 0.78f), contentMaxWidth));
             text.setText(displayContent);
+            holder.text = text;
             bubble.addView(text);
         }
 
         if (message.hasGeneratedImage()) {
             int imageWidth = Math.min(sx(936), contentMaxWidth);
-            int imageHeight = imageDisplayHeight(message.imageUri, imageWidth);
+            int imageHeight = sx(600);
             ImageView image = new ImageView(context);
             image.setContentDescription(context.getString(R.string.generated_image));
             image.setScaleType(ImageView.ScaleType.FIT_CENTER);
             image.setAdjustViewBounds(true);
             image.setBackgroundColor(context.getColor(R.color.bg));
-            image.setImageURI(Uri.parse(message.imageUri));
+            ChatImages.load(image, Uri.parse(message.imageUri), imageWidth, sx(1050), bitmap -> {
+                if (image.getLayoutParams() != null) image.getLayoutParams().height = Math.max(sx(400), Math.min(sx(1050),
+                        Math.round(imageWidth * bitmap.getHeight() / (float) bitmap.getWidth())));
+                image.setImageBitmap(bitmap);
+                image.requestLayout();
+            });
             image.setOnClickListener(view -> actions.onOpenImage(message));
             bindDeleteOnLongPress(image, message);
             LinearLayout.LayoutParams imageParams = new LinearLayout.LayoutParams(imageWidth, imageHeight);
@@ -144,26 +150,30 @@ final class MessageAdapter extends BaseAdapter {
         }
 
         if (message.error && message.retryable) {
-            Button retry = actionButton(R.string.retry, view -> actions.onRetry(position));
+            Button retry = actionButton(R.string.retry, view -> actions.onRetry(holder.getBindingAdapterPosition()));
             LinearLayout.LayoutParams retryParams = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
-                    sx(56));
+                    rd(40));
             retryParams.gravity = Gravity.END;
             bubble.addView(retry, retryParams);
         }
 
         boolean speakable = !message.hasGeneratedImage() && message.isSpeakable();
+        LinearLayout stack = new LinearLayout(context);
+        stack.setOrientation(LinearLayout.VERTICAL);
+        stack.addView(bubble,new LinearLayout.LayoutParams(-2,-2));
         if (!message.meta.isEmpty() || speakable) {
             LinearLayout footer = new LinearLayout(context);
-            footer.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+            footer.setGravity((user ? Gravity.END : Gravity.START) | Gravity.CENTER_VERTICAL);
             footer.setOrientation(LinearLayout.HORIZONTAL);
             if (!message.meta.isEmpty()) {
                 TextView meta = new TextView(context);
                 meta.setText(message.meta);
                 meta.setTextSize(TypedValue.COMPLEX_UNIT_PX, DesignScale.referenceSp(context, 11.52f));
-                meta.setTextColor(0xFF6CADD0);
+                meta.setTextColor(Lake.MUTED);
                 meta.setIncludeFontPadding(false);
-                meta.setMaxWidth(Math.min(sx(600), Math.max(1, contentMaxWidth - sx(84))));
+                meta.setMaxWidth(Math.max(rd(80),contentMaxWidth-rd(154)));
+                meta.setMaxLines(2);
                 footer.addView(meta);
             }
             if (speakable) {
@@ -172,41 +182,17 @@ final class MessageAdapter extends BaseAdapter {
                         speaking ? R.drawable.ic_stop : R.drawable.ic_speak,
                         speaking ? R.string.stop_speaking : R.string.speak,
                         R.color.accent, view -> actions.onSpeak(message)));
+                Button draw = actionButton("用这段画图",v -> actions.onDrawFrom(message));
+                draw.setBackgroundColor(0);
+                footer.addView(draw,new LinearLayout.LayoutParams(-2,rd(40)));
             }
             LinearLayout.LayoutParams footerParams = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             footerParams.topMargin = sx(9.6f);
-            bubble.addView(footer, footerParams);
+            stack.addView(footer, footerParams);
         }
 
-        ImageView avatar = messageAvatar(user);
-        bindDeleteOnLongPress(avatar, message);
-        LinearLayout.LayoutParams avatarParams = new LinearLayout.LayoutParams(avatarSize, avatarSize);
-        LinearLayout.LayoutParams gap = new LinearLayout.LayoutParams(avatarGap, sx(1));
-        LinearLayout.LayoutParams bubbleParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT);
-        if (user) {
-            row.addView(bubble, bubbleParams);
-            row.addView(new View(context), gap);
-            row.addView(avatar, avatarParams);
-        } else {
-            row.addView(avatar, avatarParams);
-            row.addView(new View(context), gap);
-            row.addView(bubble, bubbleParams);
-        }
-        return row;
-    }
-
-    private ImageView messageAvatar(boolean user) {
-        ImageView avatar = new ImageView(context);
-        avatar.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        avatar.setImageResource(user
-                ? R.drawable.ic_user_avatar
-                : R.drawable.n_icon_transparent);
-        avatar.setContentDescription(context.getString(
-                user ? R.string.user_avatar : R.string.ning_avatar));
-        return avatar;
+        row.addView(stack, new LinearLayout.LayoutParams(-2,-2));
     }
 
     private int rd(float referenceDp) {
@@ -214,16 +200,20 @@ final class MessageAdapter extends BaseAdapter {
     }
 
     private Button actionButton(int textResource, View.OnClickListener listener) {
+        return actionButton(context.getString(textResource),listener);
+    }
+
+    private Button actionButton(String textResource, View.OnClickListener listener) {
         Button button = new Button(context);
         button.setText(textResource);
-        button.setTextColor(context.getColor(R.color.accent));
-        button.setTextSize(TypedValue.COMPLEX_UNIT_PX, sx(22));
+        button.setTextColor(Lake.GREEN);
+        button.setTextSize(13);
         button.setMinWidth(0);
         button.setMinimumWidth(0);
         button.setMinHeight(0);
         button.setMinimumHeight(0);
         button.setPadding(sx(20), 0, sx(20), 0);
-        button.setBackgroundTintList(context.getColorStateList(R.color.surface_high));
+        button.setBackground(Lake.shape(context,Lake.SOFT,12,0));
         button.setOnClickListener(listener);
         button.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -238,14 +228,14 @@ final class MessageAdapter extends BaseAdapter {
             View.OnClickListener listener) {
         ImageButton button = new ImageButton(context);
         button.setImageResource(iconResource);
-        button.setColorFilter(context.getColor(tintResource));
+        button.setColorFilter(Lake.GREEN);
         button.setContentDescription(context.getString(descriptionResource));
         android.util.TypedValue selectable = new android.util.TypedValue();
         context.getTheme().resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, selectable, true);
         button.setBackgroundResource(selectable.resourceId);
         button.setPadding(sx(16.8f), sx(16.8f), sx(16.8f), sx(16.8f));
         button.setOnClickListener(listener);
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(sx(72), sx(72));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(rd(40), rd(40));
         params.setMarginStart(sx(12));
         button.setLayoutParams(params);
         return button;
@@ -257,28 +247,6 @@ final class MessageAdapter extends BaseAdapter {
             actions.onDelete(message);
             return true;
         });
-    }
-
-    private int imageDisplayHeight(String source, int imageWidth) {
-        BitmapFactory.Options options = new BitmapFactory.Options();
-        options.inJustDecodeBounds = true;
-        try {
-            Uri uri = Uri.parse(source);
-            if ("file".equalsIgnoreCase(uri.getScheme()) && uri.getPath() != null) {
-                BitmapFactory.decodeFile(new File(uri.getPath()).getAbsolutePath(), options);
-            } else {
-                try (InputStream input = context.getContentResolver().openInputStream(uri)) {
-                    BitmapFactory.decodeStream(input, null, options);
-                }
-            }
-        } catch (Exception ignored) {
-            return Math.min(sx(800), Math.max(sx(450), sx(600)));
-        }
-        if (options.outWidth <= 0 || options.outHeight <= 0) {
-            return sx(600);
-        }
-        float ratio = options.outHeight / (float) options.outWidth;
-        return Math.max(sx(400), Math.min(sx(1050), Math.round(imageWidth * ratio)));
     }
 
     private int sx(float designPixels) {

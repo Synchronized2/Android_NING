@@ -3,7 +3,6 @@ package cloud.pcie.openaiq;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
-import android.graphics.Color;
 import android.os.Bundle;
 import android.text.InputType;
 import android.view.LayoutInflater;
@@ -31,15 +30,37 @@ public final class HistoryActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_history);
+        findViewById(R.id.historyBack).setOnClickListener(v -> finish());
         setResult(RESULT_OK);
         store = new ConversationStore(this);
         ListView list = findViewById(R.id.historyList);
         adapter = new HistoryAdapter();
         list.setAdapter(adapter);
+        list.setOnScrollListener(new android.widget.AbsListView.OnScrollListener() {
+            public void onScrollStateChanged(android.widget.AbsListView v, int state) {}
+            public void onScroll(android.widget.AbsListView v, int first, int visible, int total) {
+                if (total > 0 && first + visible >= total - 4) nextPage();
+            }
+        });
+        findViewById(R.id.historyGallery).setOnClickListener(v -> new ArtworkGallery(this, store).show());
+        EditText search = findViewById(R.id.historyQuery);
+        search.addTextChangedListener(new android.text.TextWatcher() {
+            final Runnable update = () -> {
+                query = search.getText().toString().trim();
+                ((TextView)findViewById(R.id.historyEmpty)).setText(query.isEmpty()
+                        ? getString(R.string.history_empty) : "没有匹配的对话");
+                refresh();
+            };
+            public void afterTextChanged(android.text.Editable text) {
+                search.removeCallbacks(update);
+                search.postDelayed(update, 240);
+            }
+            public void beforeTextChanged(CharSequence s,int a,int b,int c) {}
+            public void onTextChanged(CharSequence s,int a,int b,int c) {}
+        });
         list.setEmptyView(findViewById(R.id.historyEmpty));
         findViewById(R.id.historyNewButton).setOnClickListener(view -> {
-            store.createConversation();
-            returnToConversation();
+            execute(store::createConversation, this::returnToConversation);
         });
         findViewById(R.id.historySettingsButton).setOnClickListener(
                 view -> startActivity(new Intent(this, SettingsActivity.class)));
@@ -51,16 +72,46 @@ public final class HistoryActivity extends Activity {
         refresh();
     }
 
+    private String query = "";
+    private int revision;
+    private boolean loading, exhausted;
+
+    private void execute(Runnable action, Runnable after) {
+        ConversationStore.IO.execute(() -> {
+            try {
+                action.run();
+                runOnUiThread(() -> { if (!isDestroyed()) after.run(); });
+            } catch (RuntimeException e) {
+                runOnUiThread(() -> Toast.makeText(this, "读写会话失败，原数据已保留", Toast.LENGTH_LONG).show());
+            }
+        });
+    }
+
     private void refresh() {
+        revision++;
+        loading = exhausted = false;
         conversations.clear();
-        conversations.addAll(store.list());
         adapter.notifyDataSetChanged();
+        nextPage();
+    }
+
+    private void nextPage() {
+        if (loading || exhausted) return;
+        int token = revision, offset = conversations.size();
+        loading = true;
+        ArrayList<ConversationStore.Summary> page = new ArrayList<>();
+        String term = query;
+        execute(() -> page.addAll(store.list(term, offset, 30)), () -> {
+            if (revision != token) return;
+            loading = false;
+            exhausted = page.size() < 30;
+            conversations.addAll(page);
+            adapter.notifyDataSetChanged();
+        });
     }
 
     private void openConversation(ConversationStore.Summary conversation) {
-        if (store.selectConversation(conversation.id)) {
-            returnToConversation();
-        }
+        execute(() -> store.selectConversation(conversation.id), this::returnToConversation);
     }
 
     private void returnToConversation() {
@@ -88,9 +139,10 @@ public final class HistoryActivity extends Activity {
                 .create();
         dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE)
                 .setOnClickListener(view -> {
-                    if (store.renameConversation(conversation.id, input.getText().toString())) {
+                    String title = input.getText().toString().trim();
+                    if (!title.isEmpty()) {
                         dialog.dismiss();
-                        refresh();
+                        execute(() -> store.renameConversation(conversation.id, title), this::refresh);
                     } else {
                         input.setError(getString(R.string.conversation_name_hint));
                     }
@@ -109,8 +161,7 @@ public final class HistoryActivity extends Activity {
                 .setMessage(R.string.confirm_delete_conversation)
                 .setNegativeButton(R.string.cancel, null)
                 .setPositiveButton(R.string.delete_message, (dialog, which) -> {
-                    store.deleteConversation(conversation.id);
-                    refresh();
+                    execute(() -> store.deleteConversation(conversation.id), this::refresh);
                 })
                 .show();
     }
@@ -140,7 +191,7 @@ public final class HistoryActivity extends Activity {
             if (item == null) {
                 return row;
             }
-            row.setBackgroundColor(item.active ? getColor(R.color.surface) : Color.TRANSPARENT);
+            row.setBackgroundResource(item.active ? R.drawable.lake_selected : R.drawable.lake_card);
             ((TextView) row.findViewById(R.id.conversationTitle)).setText(item.title);
             ((TextView) row.findViewById(R.id.conversationTime)).setText(formatTime(item.updatedAt));
             ((TextView) row.findViewById(R.id.conversationPreview)).setText(item.preview);

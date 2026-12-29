@@ -55,6 +55,7 @@ final class VoiceConversationController {
 
     interface Listener {
         void onStateChanged(State state);
+        default void onSpeechDetected() {}
         void onPartialResult(String text);
         void onResult(String text);
         void onError(String message);
@@ -67,11 +68,15 @@ final class VoiceConversationController {
         volatile boolean stopRequested;
         volatile AudioRecord recorder;
         volatile Call uploadCall;
+        volatile QwenAsr asr;
+        int sentFrames;
         volatile File wavFile;
         int waitedFrames;
         int speechRun;
         int silenceRun;
         boolean speechStarted;
+        volatile boolean monitor;
+        long generation;
     }
 
     private final Context context;
@@ -85,6 +90,24 @@ final class VoiceConversationController {
             .build();
     private final Object lock = new Object();
     private Session currentSession;
+    private volatile long generation;
+    static boolean headset(Context context) {
+        android.media.AudioManager audio = context.getSystemService(android.media.AudioManager.class);
+        if (audio == null) return false;
+        for (android.media.AudioDeviceInfo device : audio.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS)) {
+            int type = device.getType();
+            if (type == android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES
+                    || type == android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET
+                    || type == android.media.AudioDeviceInfo.TYPE_USB_HEADSET
+                    || type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
+                    || type == android.media.AudioDeviceInfo.TYPE_BLE_HEADSET) return true;
+        }
+        return false;
+    }
+
+    boolean monitoring() {
+        synchronized (lock) { return currentSession != null && currentSession.monitor; }
+    }
     private State state = State.IDLE;
 
     VoiceConversationController(Context context, Listener listener) {
@@ -105,17 +128,21 @@ final class VoiceConversationController {
         }
     }
 
-    void start() {
+    void start() { start(false); }
+
+    void start(boolean monitor) {
         final Session session;
         synchronized (lock) {
             if (currentSession != null) {
                 return;
             }
             session = new Session();
+            session.generation = ++generation;
+            session.monitor = monitor;
             currentSession = session;
             state = State.LISTENING;
         }
-        notifyState(State.LISTENING);
+        if (!monitor) notifyState(State.LISTENING);
         Thread thread = new Thread(() -> capture(session), "ning-voice-capture");
         thread.start();
     }
@@ -134,6 +161,7 @@ final class VoiceConversationController {
     }
 
     void cancel() {
+        generation++;
         Session session;
         synchronized (lock) {
             session = currentSession;
@@ -142,6 +170,7 @@ final class VoiceConversationController {
         }
         if (session != null) {
             session.cancelled = true;
+            if (session.asr != null) session.asr.cancel();
             Call call = session.uploadCall;
             if (call != null) {
                 call.cancel();
@@ -166,9 +195,32 @@ final class VoiceConversationController {
     private void capture(Session session) {
         AudioRecord recorder = null;
         VadWebRTC vad = null;
+        android.media.audiofx.AcousticEchoCanceler echo = null;
         try {
+            QwenSpeech speech = AppSettings.loadSpeech(context);
+            if (speech.asr && speech.key.isEmpty()) {
+                fail(session, "请在语音设置中填写 Token Plan Key");
+                return;
+            }
+            if (session.cancelled) return;
             recorder = createRecorder();
             session.recorder = recorder;
+            try {
+                if (android.media.audiofx.AcousticEchoCanceler.isAvailable()) {
+                    echo = android.media.audiofx.AcousticEchoCanceler.create(recorder.getAudioSessionId());
+                    if (echo != null) echo.setEnabled(true);
+                }
+            } catch (RuntimeException ignored) { /* Optional hardware effect. */ }
+            if (session.monitor && !headset(context) && (echo == null || !echo.getEnabled())) {
+                // Avoid feeding speaker playback back to the recognizer.
+                synchronized (lock) {
+                    if (currentSession == session) {
+                        currentSession = null;
+                        state = State.IDLE;
+                    }
+                }
+                return;
+            }
             vad = Vad.builder()
                     .setSampleRate(SampleRate.SAMPLE_RATE_16K)
                     .setFrameSize(FrameSize.FRAME_SIZE_320)
@@ -201,10 +253,19 @@ final class VoiceConversationController {
                     offset += count;
                     frameOffset += count;
                     if (frameOffset == FRAME_SAMPLES) {
-                        boolean speech = vad.isSpeech(frame);
-                        String result = collectFrame(session, frame, speech);
+                        boolean voiced = vad.isSpeech(frame);
+                        String result = collectFrame(session, frame, voiced);
                         frame = new short[FRAME_SAMPLES];
                         frameOffset = 0;
+                        if ("started".equals(result) && session.monitor) {
+                            session.monitor = false;
+                            mainHandler.post(() -> {
+                                if (session.generation != generation || session.cancelled) return;
+                                listener.onSpeechDetected();
+                                listener.onStateChanged(State.LISTENING);
+                            });
+                        }
+                        if (speech.asr && session.speechStarted) streamFrames(session, speech);
                         if ("complete".equals(result)) {
                             session.stopRequested = true;
                             moveToProcessing(session);
@@ -227,6 +288,11 @@ final class VoiceConversationController {
                 throw new IllegalStateException("未检测到语音，请重试");
             }
             moveToProcessing(session);
+            if (speech.asr) {
+                streamFrames(session, speech);
+                session.asr.finish();
+                return;
+            }
             File wavFile = writeWav(session.frames);
             session.wavFile = wavFile;
             upload(session, wavFile);
@@ -241,6 +307,7 @@ final class VoiceConversationController {
             }
         } finally {
             session.recorder = null;
+            if (echo != null) echo.release();
             if (recorder != null) {
                 try {
                     if (recorder.getRecordingState() == AudioRecord.RECORDSTATE_RECORDING) {
@@ -258,6 +325,27 @@ final class VoiceConversationController {
                     // Native VAD resources may already be closed after an initialization error.
                 }
             }
+        }
+    }
+
+    private void streamFrames(Session session, QwenSpeech speech) {
+        if (session.asr == null) {
+            session.asr = new QwenAsr(new QwenAsr.Listener() {
+                public void partial(String text) {
+                    mainHandler.post(() -> {
+                        if (session.generation == generation && !session.cancelled && isActive()) {
+                            listener.onPartialResult(text);
+                        }
+                    });
+                }
+                public void result(String text) { complete(session, text); }
+                public void error(String reason) { fail(session, reason); }
+            });
+            if (session.cancelled) { session.asr.cancel(); return; }
+            session.asr.open(speech);
+        }
+        while (session.sentFrames < session.frames.size() && !session.cancelled) {
+            session.asr.append(session.frames.get(session.sentFrames++));
         }
     }
 
@@ -305,13 +393,13 @@ final class VoiceConversationController {
                 session.preRoll.removeFirst();
             }
             session.speechRun = speech ? session.speechRun + 1 : 0;
-            if (session.speechRun >= SPEECH_START_FRAMES) {
+            if (session.speechRun >= (session.monitor ? 12 : SPEECH_START_FRAMES)) {
                 session.speechStarted = true;
                 session.frames.addAll(session.preRoll);
                 session.preRoll.clear();
                 return "started";
             }
-            return session.waitedFrames >= WAIT_TIMEOUT_FRAMES ? "timeout" : "waiting";
+            return !session.monitor && session.waitedFrames >= WAIT_TIMEOUT_FRAMES ? "timeout" : "waiting";
         }
 
         session.frames.add(frame.clone());
@@ -450,6 +538,7 @@ final class VoiceConversationController {
             state = State.IDLE;
         }
         mainHandler.post(() -> {
+            if (session.generation != generation) return;
             listener.onStateChanged(State.IDLE);
             listener.onResult(text);
         });
@@ -464,19 +553,22 @@ final class VoiceConversationController {
             state = State.IDLE;
         }
         session.cancelled = true;
+        if (session.asr != null) session.asr.cancel();
         Call call = session.uploadCall;
         if (call != null && !call.isCanceled()) {
             call.cancel();
         }
         deleteQuietly(session.wavFile);
         mainHandler.post(() -> {
+            if (session.generation != generation) return;
             listener.onStateChanged(State.IDLE);
             listener.onError(message);
         });
     }
 
     private void notifyState(State next) {
-        mainHandler.post(() -> listener.onStateChanged(next));
+        long token = generation;
+        mainHandler.post(() -> { if (token == generation) listener.onStateChanged(next); });
     }
 
     private static String responseError(String responseText) {

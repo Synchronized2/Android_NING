@@ -1,509 +1,160 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:background="@drawable/bg_chat_scene"
-    android:fitsSystemWindows="true"
-    android:orientation="vertical">
-
-    <LinearLayout
-        android:id="@+id/headerRow"
-        android:layout_width="match_parent"
-        android:layout_height="47dp"
-        android:background="@drawable/bg_header_cyber"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:paddingStart="10dp"
-        android:paddingEnd="8dp">
-
-        <ImageView
-            android:id="@+id/brandIcon"
-            android:layout_width="28dp"
-            android:layout_height="28dp"
-            android:contentDescription="@null"
-            android:importantForAccessibility="no"
-            android:scaleType="fitCenter"
-            android:src="@drawable/n_icon_transparent" />
-
-        <LinearLayout
-            android:id="@+id/titleSettingsButton"
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_marginStart="7dp"
-            android:layout_weight="1"
-            android:background="?android:attr/selectableItemBackground"
-            android:clickable="true"
-            android:contentDescription="@string/open_settings"
-            android:focusable="true"
-            android:gravity="center_vertical"
-            android:orientation="vertical">
-
-            <ImageView
-                android:id="@+id/brandWordmark"
-                android:layout_width="47dp"
-                android:layout_height="16dp"
-                android:contentDescription="@string/app_name"
-                android:scaleType="fitStart"
-                android:src="@drawable/ning_wordmark_transparent" />
-
-            <TextView
-                android:id="@+id/activeModelText"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:ellipsize="end"
-                android:maxLines="1"
-                android:textColor="@color/text_secondary"
-                android:textSize="10sp" />
-        </LinearLayout>
-
-        <Button
-            android:id="@+id/historyButton"
-            android:layout_width="65dp"
-            android:layout_height="22dp"
-            android:background="@drawable/bg_header_history"
-            android:backgroundTint="@null"
-            android:drawableStart="@drawable/ic_history"
-            android:drawablePadding="3dp"
-            android:gravity="center"
-            android:minWidth="0dp"
-            android:paddingStart="5dp"
-            android:paddingEnd="5dp"
-            android:singleLine="true"
-            android:stateListAnimator="@null"
-            android:text="@string/conversation_history"
-            android:textAllCaps="false"
-            android:textColor="@color/accent"
-            android:textSize="9sp" />
-
-        <Button
-            android:id="@+id/newConversationButton"
-            android:layout_width="58dp"
-            android:layout_height="22dp"
-            android:layout_marginStart="4dp"
-            android:background="@drawable/bg_header_new"
-            android:backgroundTint="@null"
-            android:drawableStart="@drawable/ic_add_circle"
-            android:drawablePadding="3dp"
-            android:gravity="center"
-            android:minWidth="0dp"
-            android:paddingStart="5dp"
-            android:paddingEnd="5dp"
-            android:singleLine="true"
-            android:stateListAnimator="@null"
-            android:text="@string/new_conversation"
-            android:textAllCaps="false"
-            android:textColor="@color/text_primary"
-            android:textSize="9sp" />
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/lakeRoot"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" android:fitsSystemWindows="true" android:background="#FAF9F5">
+    <LinearLayout android:id="@+id/headerRow"
+        android:layout_width="match_parent" android:layout_height="62dp"
+        android:orientation="horizontal" android:gravity="center_vertical" android:paddingStart="19dp" android:paddingEnd="9dp">
+        <TextView android:id="@+id/titleSettingsButton"
+            android:layout_width="0dp" android:layout_height="match_parent"
+            android:text="NING" android:textSize="24sp" android:textColor="#193D38" android:gravity="center_vertical" android:layout_weight="1" android:drawableStart="@drawable/lake_sun" android:drawablePadding="7dp" android:letterSpacing=".08" android:fontFamily="serif" android:textStyle="bold" android:contentDescription="NING 设置" />
+        <ImageButton android:id="@+id/historyButton"
+            android:layout_width="48dp" android:layout_height="48dp"
+            android:contentDescription="历史对话" android:background="?android:attr/selectableItemBackgroundBorderless" android:src="@drawable/lake_history" android:padding="12dp" android:scaleType="fitCenter" />
+        <ImageButton android:id="@+id/newConversationButton"
+            android:layout_width="48dp" android:layout_height="48dp"
+            android:contentDescription="新对话" android:background="?android:attr/selectableItemBackgroundBorderless" android:src="@drawable/lake_new_chat" android:padding="12dp" android:scaleType="fitCenter" />
+        <ImageButton android:id="@+id/lakeSettings"
+            android:layout_width="48dp" android:layout_height="48dp"
+            android:contentDescription="设置" android:background="?android:attr/selectableItemBackgroundBorderless" android:src="@drawable/lake_settings" android:padding="12dp" android:scaleType="fitCenter" />
     </LinearLayout>
-
-    <View
-        android:layout_width="match_parent"
-        android:layout_height="1dp"
-        android:background="@color/divider" />
-
-    <LinearLayout
-        android:id="@+id/modeTabsRow"
-        android:layout_width="match_parent"
-        android:layout_height="28dp"
-        android:background="@drawable/bg_header_cyber"
-        android:gravity="center"
-        android:orientation="horizontal"
-        android:paddingStart="8dp"
-        android:paddingTop="3dp"
-        android:paddingEnd="8dp"
-        android:paddingBottom="3dp">
-
-        <Button
-            android:id="@+id/chatButton"
-            android:layout_width="0dp"
-            android:layout_height="22dp"
-            android:layout_weight="1"
-            android:background="@drawable/bg_tab_chat"
-            android:backgroundTint="@null"
-            android:gravity="center"
-            android:minHeight="0dp"
-            android:stateListAnimator="@null"
-            android:text="@string/chat_action"
-            android:textAllCaps="false"
-            android:textColor="@color/text_primary"
-            android:textSize="11sp"
-            android:textStyle="bold" />
-
-        <Button
-            android:id="@+id/imageButton"
-            android:layout_width="0dp"
-            android:layout_height="22dp"
-            android:layout_marginStart="-4dp"
-            android:layout_weight="1"
-            android:background="@drawable/bg_tab_image"
-            android:backgroundTint="@null"
-            android:gravity="center"
-            android:minHeight="0dp"
-            android:stateListAnimator="@null"
-            android:text="@string/image_action"
-            android:textAllCaps="false"
-            android:textColor="@color/text_secondary"
-            android:textSize="11sp"
-            android:textStyle="bold" />
-    </LinearLayout>
-
-    <FrameLayout
-        android:id="@+id/avatarStage"
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1"
-        android:background="@color/avatar_stage">
-
-        <ImageView
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:contentDescription="@null"
-            android:importantForAccessibility="no"
-            android:scaleType="fitCenter"
-            android:src="@drawable/ning_stage_background" />
-
-        <cloud.pcie.openaiq.CyberEffectsView
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:tag="stage"
-            android:importantForAccessibility="no" />
-
-        <cloud.pcie.openaiq.CyberEffectsView
-            android:id="@+id/assistantPanelEffects"
-            android:layout_width="110dp"
-            android:layout_height="142dp"
-            android:layout_gravity="top|start"
-            android:layout_marginStart="26dp"
-            android:layout_marginTop="58dp"
-            android:importantForAccessibility="no"
-            android:tag="assistantPanel" />
-
-        <cloud.pcie.openaiq.Live2DAvatarView
-            android:id="@+id/live2dAvatar"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:contentDescription="@string/live2d_avatar" />
-
-        <TextView
-            android:id="@+id/avatarStatusText"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_gravity="top|start"
-            android:layout_marginStart="14dp"
-            android:layout_marginTop="10dp"
-            android:background="@drawable/bg_status_pill"
-            android:drawableStart="@drawable/ic_status_globe"
-            android:drawablePadding="5dp"
-            android:gravity="center_vertical"
-            android:paddingStart="10dp"
-            android:paddingTop="5dp"
-            android:paddingEnd="10dp"
-            android:paddingBottom="5dp"
-            android:text="@string/avatar_loading"
-            android:textColor="@color/text_primary"
-            android:textSize="10sp" />
-
-        <LinearLayout
-            android:id="@+id/avatarDialog"
-            android:layout_width="150dp"
-            android:layout_height="wrap_content"
-            android:layout_gravity="top|end"
-            android:layout_marginTop="82dp"
-            android:layout_marginEnd="12dp"
-            android:background="@drawable/ning_avatar_dialog"
-            android:orientation="vertical"
-            android:paddingStart="13dp"
-            android:paddingTop="11dp"
-            android:paddingEnd="13dp"
-            android:paddingBottom="25dp">
-
-            <TextView
-                android:id="@+id/avatarDialogRole"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:textColor="@color/accent"
-                android:textSize="12sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/avatarDialogText"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
-                android:ellipsize="end"
-                android:maxLines="3"
-                android:textColor="@color/text_primary"
-                android:textSize="13sp" />
-        </LinearLayout>
-
-        <ImageButton
-            android:id="@+id/viewToggleButton"
-            android:layout_width="32dp"
-            android:layout_height="32dp"
-            android:layout_gravity="bottom|end"
-            android:layout_marginEnd="22dp"
-            android:layout_marginBottom="156dp"
-            android:background="@drawable/bg_view_toggle"
-            android:contentDescription="@string/switch_to_full_body"
-            android:padding="8dp"
-            android:src="@drawable/ic_avatar_full"
-            android:tint="@color/accent" />
-
-        <FrameLayout
-            android:id="@+id/voiceControls"
-            android:layout_width="match_parent"
-            android:layout_height="128dp"
-            android:layout_gravity="bottom"
-            android:clipChildren="false">
-
-            <ImageView
-                android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:contentDescription="@null"
-                android:importantForAccessibility="no"
-                android:scaleType="fitXY"
-                android:src="@drawable/ning_voice_dock_background" />
-
-            <TextView
-                android:id="@+id/voiceStatusText"
-                android:layout_width="match_parent"
-                android:layout_height="18dp"
-                android:layout_gravity="top"
-                android:layout_marginTop="9dp"
-                android:gravity="center"
-                android:maxLines="1"
-                android:paddingStart="16dp"
-                android:paddingEnd="16dp"
-                android:text="@string/tap_to_talk"
-                android:textColor="@color/text_primary"
-                android:textSize="10sp" />
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="92dp"
-                android:layout_gravity="top"
-                android:layout_marginTop="18dp"
-                android:baselineAligned="false"
-                android:clipChildren="false"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-
-                <Space
-                    android:layout_width="0dp"
-                    android:layout_height="1dp"
-                    android:layout_weight="3" />
-
-                <FrameLayout
-                    android:layout_width="48dp"
-                    android:layout_height="match_parent">
-
-                    <ImageButton
-                        android:id="@+id/keyboardButton"
-                        android:layout_width="42dp"
-                        android:layout_height="42dp"
-                        android:layout_gravity="center"
-                        android:background="@drawable/bg_voice_side_hud"
-                        android:contentDescription="@string/use_keyboard"
-                        android:padding="14dp"
-                        android:src="@drawable/ic_keyboard"
-                        android:tint="@color/text_primary" />
-                </FrameLayout>
-
-                <Space
-                    android:layout_width="0dp"
-                    android:layout_height="1dp"
-                    android:layout_weight="1" />
-
-                <FrameLayout
-                    android:layout_width="124dp"
-                    android:layout_height="92dp"
-                    android:clipChildren="false">
-
-                    <cloud.pcie.openaiq.CyberEffectsView
-                        android:id="@+id/micEffects"
-                        android:layout_width="160dp"
-                        android:layout_height="92dp"
-                        android:layout_gravity="center"
-                        android:tag="mic"
-                        android:importantForAccessibility="no" />
-
-                    <ImageButton
-                        android:id="@+id/voiceButton"
-                        android:layout_width="56dp"
-                        android:layout_height="56dp"
-                        android:layout_gravity="center"
-                        android:background="@drawable/bg_voice_mic_core"
-                        android:contentDescription="@string/start_voice_chat"
-                        android:padding="13dp"
-                        android:src="@drawable/ic_mic"
-                        android:tint="@color/text_primary" />
-                </FrameLayout>
-
-                <Space
-                    android:layout_width="0dp"
-                    android:layout_height="1dp"
-                    android:layout_weight="1" />
-
-                <FrameLayout
-                    android:layout_width="48dp"
-                    android:layout_height="match_parent">
-
-                    <ImageButton
-                        android:id="@+id/audioActionButton"
-                        android:layout_width="44dp"
-                        android:layout_height="44dp"
-                        android:layout_gravity="center"
-                        android:background="@drawable/bg_voice_side_hud"
-                        android:contentDescription="@string/read_latest_reply"
-                        android:padding="14dp"
-                        android:src="@drawable/ic_sound_on"
-                        android:tint="@color/accent" />
-                </FrameLayout>
-
-                <Space
-                    android:layout_width="0dp"
-                    android:layout_height="1dp"
-                    android:layout_weight="3" />
+    <LinearLayout android:id="@+id/avatarStage"
+        android:layout_width="match_parent" android:layout_height="0dp"
+        android:layout_weight="1" android:orientation="vertical">
+        <FrameLayout android:id="@+id/lakeScene"
+            android:layout_width="match_parent" android:layout_height="0dp"
+            android:layout_weight="1">
+            <cloud.pcie.openaiq.LakeScenery
+                android:layout_width="match_parent" android:layout_height="match_parent"
+                 />
+            <cloud.pcie.openaiq.Live2DAvatarView android:id="@+id/live2dAvatar"
+                android:layout_width="match_parent" android:layout_height="match_parent"
+                 />
+            <LinearLayout android:id="@+id/lakeNameGroup"
+                android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:orientation="vertical" android:layout_marginStart="20dp" android:layout_marginTop="6dp">
+                <TextView android:id="@+id/lakeName"
+                    android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:text="日和" android:textSize="27sp" android:textColor="#193D38" android:gravity="center_vertical" android:fontFamily="serif" android:textStyle="bold" android:maxWidth="252dp" android:maxLines="1" android:ellipsize="end" />
+                <TextView android:id="@+id/lakeSubtitle"
+                    android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:text="HIYORI" android:textSize="12sp" android:textColor="#5D766C" android:gravity="center_vertical" android:letterSpacing="0.15" android:maxWidth="115dp" android:maxLines="1" android:ellipsize="end" />
+                <TextView android:id="@+id/avatarStatusText"
+                    android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:text="正在加载" android:textSize="12sp" android:textColor="#176352" android:gravity="center_vertical" android:layout_marginTop="1dp" />
             </LinearLayout>
+            <ImageButton android:id="@+id/viewToggleButton"
+                android:layout_width="48dp" android:layout_height="48dp"
+                android:contentDescription="切换全身" android:background="?android:attr/selectableItemBackgroundBorderless" android:src="@drawable/lake_expand" android:padding="14dp" android:scaleType="fitCenter" android:layout_gravity="end" android:layout_marginTop="6dp" android:layout_marginEnd="16dp" />
         </FrameLayout>
-    </FrameLayout>
-
-    <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/divider" />
-
-    <ListView
-        android:id="@+id/messageList"
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1"
-        android:clipToPadding="false"
-        android:background="#26000612"
-        android:divider="@android:color/transparent"
-        android:dividerHeight="0dp"
-        android:listSelector="@android:color/transparent"
-        android:paddingTop="4dp"
-        android:paddingBottom="4dp"
-        android:stackFromBottom="false"
-        android:transcriptMode="normal" />
-
-    <TextView
-        android:id="@+id/statusText"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:minHeight="18dp"
-        android:paddingStart="10dp"
-        android:paddingEnd="10dp"
-        android:textColor="@color/text_secondary"
-        android:textSize="10sp"
-        android:visibility="gone" />
-
-    <LinearLayout
-        android:id="@+id/attachmentBar"
-        android:layout_width="match_parent"
-        android:layout_height="50dp"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:paddingStart="10dp"
-        android:paddingEnd="10dp"
-        android:visibility="gone">
-
-        <ImageView
-            android:id="@+id/attachmentPreview"
-                        android:layout_width="36dp"
-                        android:layout_height="36dp"
-            android:contentDescription="@string/image"
-            android:scaleType="centerCrop" />
-
-        <TextView
-            android:id="@+id/attachmentText"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="8dp"
-            android:layout_weight="1"
-            android:ellipsize="middle"
-            android:maxLines="1"
-            android:textColor="@color/text_secondary"
-            android:textSize="12sp" />
-
-        <Button
-            android:id="@+id/removeAttachmentButton"
-            android:layout_width="52dp"
-            android:layout_height="36dp"
-            android:backgroundTint="@color/surface_high"
-            android:minWidth="0dp"
-            android:text="@string/remove"
-            android:textAllCaps="false"
-            android:textColor="@color/warning" />
+        <LinearLayout android:id="@+id/avatarDialog"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="vertical" android:layout_marginStart="18dp" android:layout_marginEnd="18dp" android:paddingStart="17dp" android:paddingEnd="17dp" android:paddingBottom="14dp" android:elevation="2dp">
+            <LinearLayout
+                android:layout_width="match_parent" android:layout_height="40dp"
+                android:orientation="horizontal" android:gravity="center_vertical">
+                <TextView android:id="@+id/avatarDialogRole"
+                    android:layout_width="0dp" android:layout_height="match_parent"
+                    android:text="日和" android:textSize="14sp" android:textColor="#176352" android:gravity="center_vertical" android:layout_weight="1" android:textStyle="bold" android:maxLines="1" android:ellipsize="end" />
+                <TextView android:id="@+id/conversationViewButton"
+                    android:layout_width="wrap_content" android:layout_height="match_parent"
+                    android:text="完整对话  ›" android:textSize="14sp" android:textColor="#176352" android:gravity="center_vertical" android:paddingStart="12dp" />
+            </LinearLayout>
+            <TextView android:id="@+id/avatarDialogText"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:text="@string/avatar_welcome_message" android:textSize="16sp" android:textColor="#193D38" android:gravity="center_vertical" android:maxLines="3" android:scrollbars="vertical" android:lineSpacingExtra="3dp" />
+        </LinearLayout>
+        <LinearLayout android:id="@+id/voiceControls"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="vertical" android:paddingTop="10dp" android:paddingBottom="10dp">
+            <LinearLayout
+                android:layout_width="match_parent" android:layout_height="92dp"
+                android:orientation="horizontal" android:gravity="center">
+                <ImageButton android:id="@+id/keyboardButton"
+                    android:layout_width="48dp" android:layout_height="48dp"
+                    android:contentDescription="键盘输入" android:background="?android:attr/selectableItemBackgroundBorderless" android:src="@drawable/lake_chat" android:padding="12dp" android:scaleType="fitCenter" />
+                <FrameLayout
+                    android:layout_width="88dp" android:layout_height="88dp"
+                    android:layout_marginStart="36dp" android:layout_marginEnd="36dp">
+                    <ImageButton android:id="@+id/voiceButton"
+                        android:layout_width="70dp" android:layout_height="70dp"
+                        android:layout_gravity="center" android:src="@drawable/lake_mic" android:contentDescription="@string/start_voice_chat" android:tint="#FFFFFF" android:scaleType="fitCenter" android:padding="19dp" />
+                </FrameLayout>
+                <ImageButton android:id="@+id/audioActionButton"
+                    android:layout_width="48dp" android:layout_height="48dp"
+                    android:contentDescription="朗读或停止" android:background="?android:attr/selectableItemBackgroundBorderless" android:src="@drawable/lake_speaker" android:padding="12dp" android:scaleType="fitCenter" />
+            </LinearLayout>
+            <TextView android:id="@+id/voiceStatusText"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:text="@string/tap_to_talk" android:textSize="13sp" android:textColor="#5D766C" android:gravity="center" />
+        </LinearLayout>
     </LinearLayout>
-
-    <LinearLayout
-        android:id="@+id/composerRow"
-        android:baselineAligned="false"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:background="@drawable/bg_chat_composer"
-        android:gravity="bottom"
-        android:orientation="horizontal"
-        android:paddingStart="8dp"
-        android:paddingTop="5dp"
-        android:paddingEnd="8dp"
-        android:paddingBottom="5dp">
-
-        <ImageButton
-            android:id="@+id/attachmentButton"
-            android:layout_width="24dp"
-            android:layout_height="24dp"
-            android:background="@drawable/bg_chat_secondary_action"
-            android:backgroundTint="@null"
-            android:contentDescription="@string/add_reference_image"
-            android:minWidth="0dp"
-            android:padding="0dp"
-            android:src="@drawable/ic_add_reference"
-            android:scaleType="fitCenter"
-            android:tint="@color/accent" />
-
-        <ImageButton
-            android:id="@+id/voiceModeButton"
-            android:layout_width="24dp"
-            android:layout_height="24dp"
-            android:background="@drawable/bg_chat_secondary_action"
-            android:backgroundTint="@null"
-            android:contentDescription="@string/return_to_voice"
-            android:padding="6dp"
-            android:src="@drawable/ic_mic"
-            android:tint="@color/accent"
-            android:visibility="gone" />
-
-        <EditText
-            android:id="@+id/messageInput"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="4dp"
-            android:layout_weight="1"
-            android:background="@drawable/bg_chat_input"
-            android:gravity="center_vertical|start"
-            android:includeFontPadding="false"
-            android:hint="@string/message_hint"
-            android:importantForAutofill="no"
-            android:inputType="textCapSentences|textMultiLine"
-            android:maxLines="4"
-            android:minHeight="24dp"
-            android:textSize="11sp"
-            android:textColor="@color/text_primary"
-            android:textColorHint="@color/text_secondary" />
-
-        <ImageButton
-            android:id="@+id/sendButton"
-            android:layout_width="24dp"
-            android:layout_height="24dp"
-            android:layout_marginStart="4dp"
-            android:background="@drawable/bg_chat_send"
-            android:backgroundTint="@null"
-            android:contentDescription="@string/send"
-            android:src="@drawable/ic_send"
-            android:scaleType="fitCenter"
-            android:tint="@color/accent"
-            android:minWidth="0dp"
-            android:padding="6dp"
-            android:focusable="true" />
+    <LinearLayout android:id="@+id/chatViewSwitcher"
+        android:layout_width="match_parent" android:layout_height="68dp"
+        android:orientation="horizontal" android:gravity="center_vertical" android:paddingStart="18dp" android:paddingEnd="18dp">
+        <ImageView android:id="@+id/lakeAvatar"
+            android:layout_width="46dp" android:layout_height="46dp"
+            android:scaleType="centerCrop" android:importantForAccessibility="no" />
+        <LinearLayout
+            android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1" android:orientation="vertical" android:layout_marginStart="12dp">
+            <TextView android:id="@+id/lakeChatName"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:text="对话" android:textSize="17sp" android:textColor="#193D38" android:gravity="center_vertical" android:maxLines="1" android:ellipsize="end" android:textStyle="bold" />
+            <TextView android:id="@+id/activeModelText"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:text="" android:textSize="12sp" android:textColor="#5D766C" android:gravity="center_vertical" android:maxLines="1" android:ellipsize="end" />
+        </LinearLayout>
+        <TextView android:id="@+id/voiceModeButton"
+            android:layout_width="wrap_content" android:layout_height="48dp"
+            android:text="语音" android:textSize="14sp" android:textColor="#176352" android:gravity="center_vertical" android:drawableStart="@drawable/lake_voice" android:drawablePadding="5dp" android:paddingStart="8dp" />
+    </LinearLayout>
+    <androidx.recyclerview.widget.RecyclerView android:id="@+id/messageList"
+        android:layout_width="match_parent" android:layout_height="0dp"
+        android:layout_weight="1" android:paddingTop="6dp" android:paddingBottom="10dp" android:clipToPadding="false" android:scrollbars="vertical" />
+    <TextView android:id="@+id/statusText"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:text="" android:textSize="13sp" android:textColor="#5D766C" android:gravity="center" android:visibility="gone" />
+    <LinearLayout android:id="@+id/attachmentBar"
+        android:layout_width="match_parent" android:layout_height="55dp"
+        android:orientation="horizontal" android:gravity="center_vertical" android:visibility="gone" android:paddingStart="18dp" android:paddingEnd="12dp">
+        <ImageView android:id="@+id/attachmentPreview"
+            android:layout_width="44dp" android:layout_height="44dp"
+            android:scaleType="centerCrop" android:importantForAccessibility="no" />
+        <TextView android:id="@+id/attachmentText"
+            android:layout_width="0dp" android:layout_height="match_parent"
+            android:text="" android:textSize="14sp" android:textColor="#193D38" android:gravity="center_vertical" android:layout_weight="1" android:paddingStart="9dp" android:maxLines="1" android:ellipsize="middle" />
+        <ImageButton android:id="@+id/removeAttachmentButton"
+            android:layout_width="48dp" android:layout_height="48dp"
+            android:contentDescription="移除附件" android:background="?android:attr/selectableItemBackgroundBorderless" android:src="@drawable/lake_close" android:padding="12dp" android:scaleType="fitCenter" />
+    </LinearLayout>
+    <LinearLayout android:id="@+id/composerRow"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:gravity="bottom" android:layout_margin="13dp" android:padding="6dp" android:elevation="1dp">
+        <ImageButton android:id="@+id/attachmentButton"
+            android:layout_width="48dp" android:layout_height="48dp"
+            android:contentDescription="添加参考图" android:background="?android:attr/selectableItemBackgroundBorderless" android:src="@drawable/lake_plus" android:padding="12dp" android:scaleType="fitCenter" />
+        <EditText android:id="@+id/messageInput"
+            android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1" android:background="@android:color/transparent" android:minHeight="48dp" android:inputType="textCapSentences|textMultiLine" android:imeOptions="actionSend" android:textSize="16sp" android:gravity="center_vertical" android:maxLines="5" android:textColor="#193D38" android:textColorHint="#5D766C" android:hint="说点什么…" android:padding="6dp" />
+        <ImageButton android:id="@+id/sendButton"
+            android:layout_width="48dp" android:layout_height="48dp"
+            android:contentDescription="发送" android:background="?android:attr/selectableItemBackgroundBorderless" android:src="@drawable/lake_send" android:padding="13dp" android:scaleType="fitCenter" android:tint="#FFFFFF" />
+    </LinearLayout>
+    <View
+        android:layout_width="match_parent" android:layout_height="1dp"
+        android:background="#E9EBE6" />
+    <LinearLayout android:id="@+id/modeTabsRow"
+        android:layout_width="match_parent" android:layout_height="72dp"
+        android:orientation="horizontal" android:gravity="center_vertical" android:background="#FFFEFA" android:paddingStart="15dp" android:paddingEnd="15dp">
+        <Button android:id="@+id/characterViewButton"
+            android:layout_width="0dp" android:layout_height="62dp"
+            android:layout_weight="1" android:gravity="center" android:background="@android:color/transparent" android:text="陪伴" android:textSize="12sp" android:padding="4dp" android:drawablePadding="2dp" android:minWidth="0dp" android:minHeight="0dp" />
+        <Button android:id="@+id/chatButton"
+            android:layout_width="0dp" android:layout_height="62dp"
+            android:layout_weight="1" android:gravity="center" android:background="@android:color/transparent" android:text="对话" android:textSize="12sp" android:padding="4dp" android:drawablePadding="2dp" android:minWidth="0dp" android:minHeight="0dp" />
+        <Button android:id="@+id/imageButton"
+            android:layout_width="0dp" android:layout_height="62dp"
+            android:layout_weight="1" android:gravity="center" android:background="@android:color/transparent" android:text="创作" android:textSize="12sp" android:padding="4dp" android:drawablePadding="2dp" android:minWidth="0dp" android:minHeight="0dp" />
     </LinearLayout>
 </LinearLayout>

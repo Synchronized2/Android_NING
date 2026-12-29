@@ -2,38 +2,13 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/bg_app_cyber"
+    android:background="@color/bg"
     android:fitsSystemWindows="true"
     android:orientation="vertical">
 
-    <LinearLayout
-        android:id="@+id/avatarLibraryHeader"
-        android:layout_width="match_parent"
-        android:layout_height="60dp"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:paddingStart="12dp"
-        android:paddingEnd="16dp">
-
-        <Button
-            android:id="@+id/avatarBackButton"
-            android:layout_width="52dp"
-            android:layout_height="48dp"
-            android:backgroundTint="@color/surface_high"
-            android:minWidth="0dp"
-            android:text="‹"
-            android:textColor="@color/accent"
-            android:textSize="28sp" />
-
-        <TextView
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="12dp"
-            android:layout_weight="1"
-            android:text="@string/avatar_library"
-            android:textColor="@color/text_primary"
-            android:textSize="20sp"
-            android:textStyle="bold" />
+    <LinearLayout style="@style/LakeHeader" android:id="@+id/avatarLibraryHeader">
+        <ImageButton android:id="@+id/avatarBackButton" style="@style/LakeIcon" />
+        <TextView style="@style/LakeTitle" android:text="@string/avatar_library" />
     </LinearLayout>
 
     <FrameLayout
@@ -41,8 +16,11 @@
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="4"
-        android:layout_marginHorizontal="12dp"
-        android:background="@drawable/bg_chat_scene">
+        android:layout_marginStart="14dp" android:layout_marginEnd="14dp"
+        android:background="@drawable/lake_card" android:clipToOutline="true">
+
+        <cloud.pcie.openaiq.LakeScenery
+            android:layout_width="match_parent" android:layout_height="match_parent" />
 
         <cloud.pcie.openaiq.Live2DAvatarView
             android:id="@+id/avatarLibraryPreview"
@@ -54,25 +32,26 @@
             android:id="@+id/avatarLibraryPreviewStatus"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_gravity="top|start"
+            android:layout_gravity="top|start" android:maxLines="1" android:ellipsize="end"
             android:layout_margin="12dp"
-            android:background="@drawable/bg_status_pill"
+            android:background="@drawable/lake_card"
             android:paddingStart="10dp"
             android:paddingTop="5dp"
             android:paddingEnd="10dp"
             android:paddingBottom="5dp"
-            android:textColor="@color/cyber_mint"
+            android:textColor="@color/accent"
             android:textSize="12sp" />
 
         <LinearLayout
             android:id="@+id/libraryViewModeGroup"
             android:layout_width="144dp"
             android:layout_height="48dp"
-            android:layout_gravity="bottom|end"
+            android:layout_gravity="bottom|end" android:padding="3dp"
+            android:background="@drawable/lake_card"
             android:layout_margin="12dp"
             android:orientation="horizontal">
 
-            <Button
+            <Button style="@style/LakeAction" android:background="@drawable/lake_segment"
                 android:id="@+id/libraryPortraitButton"
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
@@ -84,7 +63,7 @@
                 android:textSize="14sp"
                 android:contentDescription="@string/switch_to_portrait" />
 
-            <Button
+            <Button style="@style/LakeAction" android:background="@drawable/lake_segment"
                 android:id="@+id/libraryViewToggleButton"
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
@@ -137,6 +116,7 @@
             android:id="@+id/avatarCurrentLabel"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:background="@drawable/lake_selected" android:padding="10dp"
             android:text="@string/avatar_in_use"
             android:textColor="@color/accent"
             android:textSize="13sp" />
@@ -145,11 +125,10 @@
             android:id="@+id/useAvatarButton"
             android:layout_width="88dp"
             android:layout_height="44dp"
-            android:backgroundTint="@color/accent_dark"
+            style="@style/LakeAction.Primary"
             android:minWidth="0dp"
             android:text="@string/avatar_use"
-            android:textAllCaps="false"
-            android:textColor="@color/text_primary" />
+            android:textAllCaps="false" />
     </LinearLayout>
 
     <View
@@ -159,7 +138,7 @@
 
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="58dp"
+        android:layout_height="68dp"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingStart="12dp"
@@ -171,6 +150,7 @@
             android:layout_height="44dp"
             android:layout_weight="1"
             android:background="@drawable/bg_input"
+            android:drawableStart="@drawable/lake_search" android:drawablePadding="6dp"
             android:hint="@string/avatar_search_hint"
             android:imeOptions="actionDone"
             android:inputType="text"
@@ -183,11 +163,10 @@
 
         <Spinner
             android:id="@+id/avatarFamilySpinner"
-            android:layout_width="126dp"
+            android:layout_width="144dp"
             android:layout_height="44dp"
             android:layout_marginStart="10dp"
-            android:background="@drawable/bg_input"
-            android:spinnerMode="dropdown" />
+            style="@style/LakeDropdown" android:paddingEnd="30dp" android:dropDownWidth="wrap_content" />
     </LinearLayout>
 
     <ListView
@@ -196,8 +175,8 @@
         android:layout_height="0dp"
         android:layout_weight="5"
         android:clipToPadding="false"
-        android:divider="@color/divider"
-        android:dividerHeight="1dp"
+        android:divider="@android:color/transparent"
+        android:dividerHeight="8dp"
         android:listSelector="@android:color/transparent"
         android:paddingStart="12dp"
         android:paddingEnd="12dp"

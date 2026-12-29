@@ -33,6 +33,30 @@ public final class LayoutPreviewInstrumentation extends Instrumentation {
         Bundle result = new Bundle();
         Activity activity = null;
         try {
+            if (auditArguments != null && "true".equals(auditArguments.getString("ratioOnly"))) {
+                verifyRatioControls();
+                result.putString("result", "PASS: original ratio, four presets, selected states and labels");
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
+            if (auditArguments != null && "true".equals(auditArguments.getString("chatProviderOnly"))) {
+                new ChatProviderAudit(this).run("true".equals(auditArguments.getString("requirePreset")));
+                result.putString("result", "PASS: Qwen chat provider, key isolation, image node, switch back");
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
+            if (auditArguments != null && "true".equals(auditArguments.getString("qwenOnly"))) {
+                new QwenSpeechAudit(this).run();
+                result.putString("result", "PASS: mixed speech settings, ASR commit, segmented PCM and cancellation");
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
+            if (auditArguments != null && "true".equals(auditArguments.getString("upgradeOnly"))) {
+                new UpgradeAudit().run(getTargetContext());
+                result.putString("result", "PASS: migration, pagination, isolation, image merge, rollback");
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
             if (auditArguments != null && "true".equals(auditArguments.getString("ttsOnly"))) {
                 new EdgeTtsAudit(this).run();
                 result.putString("result", "PASS: Edge TTS synthesis, decoding, segmented playback and settings exit");
@@ -75,12 +99,15 @@ public final class LayoutPreviewInstrumentation extends Instrumentation {
                 finish(Activity.RESULT_OK, result);
                 return;
             }
+            addMonitor(SettingsActivity.class.getName(),null,true);
             verifyImageRequestOptions();
             Intent intent = new Intent(getTargetContext(), MainActivity.class);
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             activity = startActivitySync(intent);
             Activity screen = activity;
+            SystemClock.sleep(1200);
             runOnMainSync(() -> {
+                screen.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 screen.findViewById(R.id.conversationViewButton).performClick();
                 ArrayList<ChatMessage> fixture = new ArrayList<>();
                 fixture.add(new ChatMessage(ChatMessage.ROLE_USER, "你好，今天想去户外走走。"));
@@ -93,16 +120,17 @@ public final class LayoutPreviewInstrumentation extends Instrumentation {
                         "带上水、纸巾和充好电的手机，穿一双舒适的鞋。\n\n如果准备待到傍晚，可以多带一件薄外套。路线不用排得太满，留些时间休息、拍照。");
                 second.meta = "耗时 0.8 秒";
                 fixture.add(second);
-                ListView list = screen.findViewById(R.id.messageList);
+                androidx.recyclerview.widget.RecyclerView list = screen.findViewById(R.id.messageList);
                 list.setAdapter(new MessageAdapter(screen, fixture, new MessageAdapter.Actions() {
                     public void onRetry(int position) { }
+                    public void onDrawFrom(ChatMessage message) { }
                     public void onOpenImage(ChatMessage message) { }
                     public void onDownloadImage(ChatMessage message) { }
                     public void onDelete(ChatMessage message) { }
                     public void onSpeak(ChatMessage message) { }
                     public boolean isSpeaking(ChatMessage message) { return false; }
                 }));
-                list.setSelection(0);
+                list.scrollToPosition(0);
             });
             waitForIdleSync();
             SystemClock.sleep(700);
@@ -119,12 +147,12 @@ public final class LayoutPreviewInstrumentation extends Instrumentation {
                 checkChildren(screen.findViewById(R.id.headerRow));
                 checkChildren(screen.findViewById(R.id.composerRow));
                 checkChildren(screen.findViewById(R.id.messageList));
-                checkReferenceHeight(screen, R.id.headerRow, 72);
-                checkReferenceHeight(screen, R.id.modeTabsRow, 52);
-                checkReferenceHeight(screen, R.id.chatButton, 38);
-                checkReferenceHeight(screen, R.id.messageInput, 52);
-                checkReferenceHeight(screen, R.id.attachmentButton, 52);
-                checkReferenceHeight(screen, R.id.sendButton, 52);
+                checkReferenceHeight(screen, R.id.headerRow, 62);
+                checkReferenceHeight(screen, R.id.modeTabsRow, 72);
+                checkReferenceHeight(screen, R.id.chatButton, 62);
+                checkReferenceHeight(screen, R.id.messageInput, 48);
+                checkReferenceHeight(screen, R.id.attachmentButton, 48);
+                checkReferenceHeight(screen, R.id.sendButton, 48);
                 require(screen.findViewById(R.id.chatButton).isSelected(), "Chat tab not selected");
             });
             capture(screen, "chat");
@@ -138,7 +166,7 @@ public final class LayoutPreviewInstrumentation extends Instrumentation {
                     try {
                         enabled.setBoolean(screen, false);
                         update.invoke(screen);
-                        require(screen.findViewById(R.id.chatViewSwitcher).getVisibility() == View.GONE,
+                        require(screen.findViewById(R.id.characterViewButton).getVisibility() == View.GONE,
                                 "Disabled interaction leaves the view switcher visible");
                         require(screen.findViewById(R.id.voiceModeButton).getVisibility() == View.GONE,
                                 "Disabled interaction leaves the return-to-character button visible");
@@ -212,7 +240,8 @@ public final class LayoutPreviewInstrumentation extends Instrumentation {
                 EditText imagePrompt = screen.findViewById(R.id.imagePromptInput);
                 imagePrompt.setText("一只坐在窗边的小猫，柔和的阳光，背景是蓝色城市。\n保留自然细节。");
                 ImageWorkbenchView studio = screen.findViewById(R.id.imageWorkbench);
-                require(studio.options().size.equals("1024x1024"), "Default image size incorrect");
+                require(studio.options().size.equals("auto"), "Default image size incorrect");
+                require(!studio.generationPrompt().contains("画面宽高比"), "Default forces a ratio");
                 require(studio.options().quality.equals("medium"), "Default image quality incorrect");
                 screen.findViewById(R.id.generateImageButton).setContentDescription("生成图片");
                 screen.findViewById(R.id.chatButton).performClick();
@@ -247,6 +276,7 @@ public final class LayoutPreviewInstrumentation extends Instrumentation {
             waitForIdleSync();
             SystemClock.sleep(500);
             runOnMainSync(() -> require(screen.findViewById(R.id.avatarStage).isShown(), "Voice return failed"));
+            SystemClock.sleep(1600);
             capture(screen, "character");
             result.putString("result", "PASS: view switching, retained speech session, separate drafts, image workspace, multiline, bounds");
             finish(Activity.RESULT_OK, result);
@@ -479,8 +509,44 @@ public final class LayoutPreviewInstrumentation extends Instrumentation {
         bitmap.recycle();
     }
 
+    private void verifyRatioControls() {
+        addMonitor("cloud.pcie.openaiq.SettingsActivity", null, true);
+        Activity page = startActivitySync(new Intent().setClassName(getTargetContext(),
+                "cloud.pcie.openaiq.MainActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        try {
+            waitForIdleSync();
+            runOnMainSync(() -> page.findViewById(page.getResources().getIdentifier(
+                    "imageButton", "id", page.getPackageName())).performClick());
+            SystemClock.sleep(1200);
+            waitForIdleSync();
+            runOnMainSync(() -> {
+                View root = page.getWindow().getDecorView();
+                String[] titles = {"原比例", "1:1", "3:4", "9:16", "16:9"};
+                ArrayList<View> buttons = new ArrayList<>();
+                for (String title : titles) {
+                    ArrayList<View> matches = new ArrayList<>();
+                    root.findViewsWithText(matches, "比例 " + title, View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION);
+                    require(matches.size() == 1 && matches.get(0).isShown(), "Missing " + title);
+                    View button = matches.get(0);
+                    android.widget.TextView label = (android.widget.TextView) ((ViewGroup) button).getChildAt(0);
+                    require(label.getPaint().measureText(title) <= label.getWidth() + 1, "Clipped " + title);
+                    buttons.add(button);
+                }
+                require(buttons.get(0).isSelected(), "Original not selected on entry");
+                for (View button : buttons) {
+                    require(button.isEnabled() && button.performClick(), "Ratio button not clickable");
+                    for (View other : buttons) require(other.isSelected() == (button == other), "Selection mismatch");
+                }
+                buttons.get(0).performClick();
+            });
+        } finally {
+            runOnMainSync(page::finish);
+        }
+    }
+
     private void verifyImageRequestOptions() throws Exception {
-        for (int ratio = 0; ratio < ImageGenerationOptions.SIZES.length; ratio++) {
+        require(ImageGenerationOptions.SIZES[0].equals("auto"), "Original must be first");
+        for (int ratio = 1; ratio < ImageGenerationOptions.SIZES.length; ratio++) {
             String[] size = ImageGenerationOptions.SIZES[ratio].split("x");
             int width = Integer.parseInt(size[0]), height = Integer.parseInt(size[1]);
             require(width % 16 == 0 && height % 16 == 0, "Image size violates 16-pixel alignment");
@@ -526,7 +592,7 @@ public final class LayoutPreviewInstrumentation extends Instrumentation {
     }
 
     private static void checkReferenceHeight(Activity screen, int id, int referenceDp) {
-        float expected = screen.getResources().getDisplayMetrics().widthPixels * referenceDp * 3f / 1264f;
+        float expected = screen.getResources().getDisplayMetrics().density * referenceDp;
         require(Math.abs(screen.findViewById(id).getHeight() - expected) <= 1,
                 "Design scale mismatch for " + id);
     }

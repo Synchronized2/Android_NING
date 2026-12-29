@@ -5,50 +5,22 @@
     android:fitsSystemWindows="true"
     android:orientation="vertical">
 
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="64dp"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:paddingStart="18dp"
-        android:paddingEnd="10dp">
-
-        <TextView
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:text="@string/history_title"
-            android:textColor="@color/text_primary"
-            android:textSize="20sp"
-            android:textStyle="bold" />
-
-        <Button
-            android:id="@+id/historySettingsButton"
-            android:layout_width="wrap_content"
-            android:layout_height="48dp"
-            android:backgroundTint="@color/surface_high"
-            android:text="@string/settings"
-            android:textColor="@color/accent" />
+    <LinearLayout style="@style/LakeHeader">
+        <ImageButton android:id="@+id/historyBack" style="@style/LakeIcon" />
+        <TextView style="@style/LakeTitle" android:text="@string/history_title" />
+        <Button android:id="@+id/historyGallery" style="@style/LakeAction"
+            android:layout_width="wrap_content" android:layout_height="44dp"
+            android:drawableStart="@drawable/lake_image" android:drawablePadding="6dp"
+            android:text="@string/lake_gallery" />
+        <ImageButton android:id="@+id/historySettingsButton" style="@style/LakeIcon"
+            android:src="@drawable/lake_settings" android:contentDescription="@string/settings" />
     </LinearLayout>
 
-    <View
-        android:layout_width="match_parent"
-        android:layout_height="1dp"
-        android:background="@color/divider" />
-
-    <Button
-        android:id="@+id/historyNewButton"
-        android:layout_width="match_parent"
-        android:layout_height="48dp"
-        android:layout_marginStart="16dp"
-        android:layout_marginTop="12dp"
-        android:layout_marginEnd="16dp"
-        android:layout_marginBottom="12dp"
-        android:background="@drawable/bg_button"
-        android:text="@string/new_conversation"
-        android:textColor="@color/text_primary"
-        android:textStyle="bold" />
-
+    <EditText android:id="@+id/historyQuery" style="@style/NINGInput"
+        android:layout_marginStart="16dp" android:layout_marginEnd="16dp" android:layout_marginBottom="12dp"
+        android:drawableStart="@drawable/lake_search" android:drawablePadding="8dp"
+        android:background="@drawable/lake_card" android:inputType="text"
+        android:hint="搜索标题或消息" android:singleLine="true" android:imeOptions="actionSearch" />
     <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
@@ -58,17 +30,31 @@
             android:id="@+id/historyList"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:divider="@color/divider"
-            android:dividerHeight="1dp"
+            android:paddingStart="16dp" android:paddingEnd="16dp"
+            android:divider="@android:color/transparent"
+            android:dividerHeight="10dp"
             android:listSelector="@android:color/transparent" />
 
         <TextView
             android:id="@+id/historyEmpty"
             android:layout_width="match_parent"
-            android:layout_height="match_parent"
+            android:layout_height="wrap_content" android:layout_gravity="center"
             android:gravity="center"
+            android:drawableTop="@drawable/lake_history" android:drawablePadding="12dp"
             android:text="@string/history_empty"
             android:textColor="@color/text_secondary"
             android:textSize="16sp" />
     </FrameLayout>
+
+    <Button
+        android:id="@+id/historyNewButton"
+        android:layout_width="match_parent"
+        android:layout_height="48dp"
+        android:layout_marginStart="16dp"
+        android:layout_marginTop="12dp"
+        android:layout_marginEnd="16dp"
+        android:layout_marginBottom="12dp"
+        style="@style/LakeAction.Primary"
+        android:text="@string/new_conversation"
+        android:textStyle="bold" />
 </LinearLayout>
