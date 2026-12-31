@@ -31,6 +31,20 @@ public final class LocalIntentParserTest {
     }
 
     @Test
+    public void specificMusicRequestOpensMusicSearch() {
+        DeviceAction jay = LocalIntentParser.parse("播放周杰伦的歌");
+        assertNotNull(jay);
+        assertEquals(DeviceAction.Type.PLAY_MUSIC, jay.type);
+        assertEquals("周杰伦", jay.target);
+        assertTrue(DeviceActionPolicy.isExplicitlyAuthorized(jay, "播放周杰伦的歌"));
+
+        DeviceAction song = LocalIntentParser.parse("播放一荤一素");
+        assertNotNull(song);
+        assertEquals(DeviceAction.Type.PLAY_MUSIC, song.type);
+        assertEquals("一荤一素", song.target);
+    }
+
+    @Test
     public void navigationExtractsExplicitDestination() {
         DeviceAction action = LocalIntentParser.parse("用百度地图导航到西二旗地铁");
         assertNotNull(action);

@@ -69,6 +69,9 @@ final class DeviceActionExecutor {
                     return isOneOf(command, "play", "pause", "toggle", "next", "previous", "stop")
                             ? DeviceAction.media(command)
                             : null;
+                case "play_music":
+                    String query = arguments.optString("query").trim();
+                    return isSafeMusicQuery(query) ? DeviceAction.playMusic(query) : null;
                 case "open_system_settings":
                     String panel = arguments.optString("panel");
                     return isOneOf(panel, "settings", "wifi", "bluetooth", "display", "sound",
@@ -101,6 +104,8 @@ final class DeviceActionExecutor {
                 return adjustMediaVolume(action.target, action.value);
             case MEDIA_CONTROL:
                 return controlMedia(action.target);
+            case PLAY_MUSIC:
+                return playMusic(action.target);
             case OPEN_SETTINGS:
                 return openSettings(action.target);
             case NAVIGATE_TO_PLACE:
@@ -238,6 +243,81 @@ final class DeviceActionExecutor {
         return new Result(true, mediaResultText(command, openedMusicApp));
     }
 
+    private Result playMusic(String query) {
+        if (!isSafeMusicQuery(query)) {
+            return new Result(false, "未播放音乐：歌曲或歌手名称无效。");
+        }
+        ResolveInfo music = resolveDefaultMusicApp();
+        if (music == null || music.activityInfo == null) {
+            return new Result(false, "未找到可用的本地音乐应用，请先安装音乐应用。");
+        }
+        String packageName = music.activityInfo.packageName;
+        boolean searched = false;
+        try {
+            Intent search = new Intent(Intent.ACTION_SEARCH)
+                    .setPackage(packageName)
+                    .putExtra(android.app.SearchManager.QUERY, query)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            if (search.resolveActivity(packageManager) != null) {
+                activity.startActivity(search);
+                searched = true;
+            } else {
+                Intent deepLink = musicSearchLink(packageName, query);
+                if (deepLink != null && deepLink.resolveActivity(packageManager) != null) {
+                    activity.startActivity(deepLink);
+                    searched = true;
+                } else {
+                    Intent launch = packageManager.getLaunchIntentForPackage(packageName);
+                    if (launch != null) activity.startActivity(launch);
+                }
+            }
+            return new Result(true, searched
+                    ? "已打开音乐应用并搜索“" + query + "”，请点击搜索结果播放。"
+                    : "已打开音乐应用，请搜索并播放“" + query + "”。");
+        } catch (Exception exception) {
+            return new Result(false, "无法打开音乐应用播放“" + query + "”。");
+        }
+    }
+
+    private ResolveInfo resolveDefaultMusicApp() {
+        String[] preferred = {
+                "com.tencent.qqmusic", "com.netease.cloudmusic", "com.kugou.android",
+                "com.google.android.apps.youtube.music"};
+        for (String packageName : preferred) {
+            Intent launch = packageManager.getLaunchIntentForPackage(packageName);
+            if (launch != null) {
+                ResolveInfo resolved = packageManager.resolveActivity(launch, PackageManager.MATCH_ALL);
+                if (resolved != null) return resolved;
+            }
+        }
+        Intent selector = Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_MUSIC);
+        ResolveInfo resolved = packageManager.resolveActivity(selector, PackageManager.MATCH_ALL);
+        if (resolved != null) return resolved;
+        for (String packageName : APP_ALIASES.values()) {
+            if (!packageName.contains("music")) continue;
+            Intent launch = packageManager.getLaunchIntentForPackage(packageName);
+            if (launch != null) {
+                return packageManager.resolveActivity(launch, PackageManager.MATCH_ALL);
+            }
+        }
+        return null;
+    }
+
+    private Intent musicSearchLink(String packageName, String query) {
+        if ("com.tencent.qqmusic".equals(packageName)) {
+            String payload = "{\"query\":\"" + JSONObject.quote(query).replaceFirst("^\"|\"$", "") + "\"}";
+            return new Intent(Intent.ACTION_VIEW,
+                    Uri.parse("qqmusic://qq.com/ui/search").buildUpon()
+                            .appendQueryParameter("p", payload).build()).setPackage(packageName);
+        }
+        if ("com.netease.cloudmusic".equals(packageName)) {
+            return new Intent(Intent.ACTION_VIEW,
+                    Uri.parse("orpheus://search").buildUpon()
+                            .appendQueryParameter("keyword", query).build()).setPackage(packageName);
+        }
+        return null;
+    }
+
     private boolean openDefaultMusicApp() {
         Intent selector = Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_MUSIC);
         try {
@@ -369,6 +449,11 @@ final class DeviceActionExecutor {
     }
 
     private static boolean isSafeDestination(String value) {
+        return value != null && !value.isBlank() && value.length() <= 80
+                && !value.contains("\n") && !value.contains("\r");
+    }
+
+    private static boolean isSafeMusicQuery(String value) {
         return value != null && !value.isBlank() && value.length() <= 80
                 && !value.contains("\n") && !value.contains("\r");
     }

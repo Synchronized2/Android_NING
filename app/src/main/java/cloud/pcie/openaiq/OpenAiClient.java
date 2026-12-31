@@ -678,6 +678,11 @@ final class OpenAiClient {
                         "play", "pause", "toggle", "next", "previous", "stop")),
                 new JSONArray().put("action")));
         tools.put(functionTool(
+                "play_music",
+                "Open the default installed music app, search for the explicitly named song or artist, and send play. Use only when the user asks to play a specific song, album, or artist.",
+                new JSONObject().put("query", stringProperty("The song title, album, or artist explicitly named by the user.")),
+                new JSONArray().put("query")));
+        tools.put(functionTool(
                 "open_system_settings",
                 "Open a supported Android settings page. Wi-Fi and Bluetooth switches must be changed by the user there.",
                 new JSONObject().put("panel", enumProperty(

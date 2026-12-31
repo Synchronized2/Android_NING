@@ -18,6 +18,8 @@ final class LocalIntentParser {
     private static final Pattern NAVIGATE_TO = Pattern.compile(
             "^(?:请|请你|麻烦)?(?:用|使用)?(?:百度地图)?(?:帮我)?"
                     + "(?:导航到|导航去|带我去|前往)\\s*(.{1,80}?)[。！!]?$" );
+    private static final Pattern PLAY_MUSIC = Pattern.compile(
+            "^(?:请|请你|帮我|麻烦)?(?:播放|放)\\s*(?:歌曲|音乐)?(.{1,80}?)(?:的歌|的歌曲|歌曲)?[。！!]?$");
 
     private LocalIntentParser() { }
 
@@ -77,6 +79,14 @@ final class LocalIntentParser {
         }
         if (matches(text, "停止播放", "停止音乐", "stop music", "stop playback")) {
             return DeviceAction.media("stop");
+        }
+
+        Matcher music = PLAY_MUSIC.matcher(text);
+        if (music.matches()) {
+            String query = cleanMusicQuery(music.group(1));
+            if (!query.isEmpty() && !isPlaybackControlWord(query)) {
+                return DeviceAction.playMusic(query);
+            }
         }
 
         Matcher navigation = NAVIGATE_TO.matcher(text);
@@ -150,6 +160,21 @@ final class LocalIntentParser {
                 .replaceFirst("(?:怎么走|的路线)$", "")
                 .trim();
         return cleaned.length() <= 80 ? cleaned : "";
+    }
+
+    private static String cleanMusicQuery(String value) {
+        return value.trim()
+                .replaceFirst("^(?:一下|一首|一首歌)", "")
+                .replaceFirst("(?:的歌|的歌曲|歌曲)$", "")
+                .trim();
+    }
+
+    private static boolean isPlaybackControlWord(String value) {
+        String normalized = normalize(value);
+        return normalized.isEmpty() || normalized.equals("音乐") || normalized.equals("歌曲")
+                || normalized.equals("下一首") || normalized.equals("下一曲")
+                || normalized.equals("上一首") || normalized.equals("上一曲")
+                || normalized.equals("暂停") || normalized.equals("停止播放");
     }
 
     private static boolean containsMultipleIntentJoiner(String text) {

@@ -10,8 +10,8 @@ android {
         applicationId "cloud.pcie.openaiq"
         minSdk 24
         targetSdk 36
-        versionCode 78
-        versionName "2.8.3"
+        versionCode 79
+        versionName "2.8.4"
         testInstrumentationRunner "cloud.pcie.openaiq.LayoutPreviewInstrumentation"
     }
 

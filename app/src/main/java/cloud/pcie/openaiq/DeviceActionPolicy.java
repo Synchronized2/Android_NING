@@ -20,6 +20,9 @@ final class DeviceActionPolicy {
                         "set", "mute", "raise", "lower", "up", "down");
             case MEDIA_CONTROL:
                 return isMediaCommandAuthorized(action.target, text);
+            case PLAY_MUSIC:
+                return !action.target.isBlank() && containsAny(text, "播放", "放", "play")
+                        && text.contains(normalize(action.target));
             case OPEN_SETTINGS:
                 return containsAny(text, "打开", "进入", "开启", "open")
                         && isSettingsPanelAuthorized(action.target, text);

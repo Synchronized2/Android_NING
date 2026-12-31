@@ -6,6 +6,7 @@ final class DeviceAction {
         SET_MEDIA_VOLUME,
         ADJUST_MEDIA_VOLUME,
         MEDIA_CONTROL,
+        PLAY_MUSIC,
         OPEN_SETTINGS,
         NAVIGATE_TO_PLACE
     }
@@ -34,6 +35,10 @@ final class DeviceAction {
 
     static DeviceAction media(String command) {
         return new DeviceAction(Type.MEDIA_CONTROL, command, 0);
+    }
+
+    static DeviceAction playMusic(String query) {
+        return new DeviceAction(Type.PLAY_MUSIC, query, 0);
     }
 
     static DeviceAction settings(String panel) {
