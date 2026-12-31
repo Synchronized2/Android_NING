@@ -113,7 +113,7 @@ final class EdgeTtsClient {
 
     EdgeTtsClient(Context context) {
         this.context = context.getApplicationContext();
-        httpClient = new OkHttpClient.Builder()
+        httpClient = Network.defaults()
                 .connectTimeout(15, TimeUnit.SECONDS)
                 .readTimeout(60, TimeUnit.SECONDS)
                 .writeTimeout(15, TimeUnit.SECONDS)

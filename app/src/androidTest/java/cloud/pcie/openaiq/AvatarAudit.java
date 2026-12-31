@@ -44,7 +44,7 @@ final class AvatarAudit {
                     long deadline = SystemClock.uptimeMillis() + 15000;
                     boolean[] ready = {false};
                     do {
-                        test.runOnMainSync(() -> ready[0] = screen.findViewById(R.id.libraryViewToggleButton).isEnabled());
+                        test.runOnMainSync(() -> ready[0] = ((Live2DAvatarView)screen.findViewById(R.id.avatarLibraryPreview)).isReadyForModel(avatar.id));
                         if (!ready[0]) SystemClock.sleep(150);
                     } while (!ready[0] && SystemClock.uptimeMillis()<deadline);
                     item.put("ready",ready[0]);

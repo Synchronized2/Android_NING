@@ -79,6 +79,7 @@ public final class SettingsActivity extends Activity {
     private Button manageAvatarsButton;
     private final ExecutorService networkExecutor = Executors.newSingleThreadExecutor();
     private OpenAiClient client;
+    private int modelRequest;
     private OpenAiClient.RequestHandle activeHandle;
     private SpeechController speechController;
     private EdgeTtsClient voiceCatalogClient;
@@ -359,6 +360,7 @@ public final class SettingsActivity extends Activity {
             @Override
             public void onSuccess(List<EdgeTtsClient.Voice> voices) {
                 runOnUiThread(() -> {
+                    if (isDestroyed() || isFinishing()) return;
                     voiceCatalogHandle = null;
                     if (ttsProvider.getSelectedItemPosition() == 1) {
                         refreshTtsVoicesButton.setEnabled(true);
@@ -375,6 +377,7 @@ public final class SettingsActivity extends Activity {
             @Override
             public void onError(String message) {
                 runOnUiThread(() -> {
+                    if (isDestroyed() || isFinishing()) return;
                     voiceCatalogHandle = null;
                     refreshTtsVoicesButton.setEnabled(true);
                     if (ttsProvider.getSelectedItemPosition() == 1) return;
@@ -415,6 +418,7 @@ public final class SettingsActivity extends Activity {
 
     private void updateChatProvider(boolean useQwen) {
         if (showingQwenChat == useQwen) return;
+        modelRequest++;
         if (activeHandle != null) {
             activeHandle.cancel();
             activeHandle = null;
@@ -644,11 +648,13 @@ public final class SettingsActivity extends Activity {
         }
         setFetchButtonsEnabled(false);
         status.setText(R.string.loading_models);
+        int token = ++modelRequest;
         activeHandle = client.listModels(networkExecutor, baseUrl, apiKey,
                 new OpenAiClient.ModelsListener() {
                     @Override
                     public void onSuccess(List<String> models) {
                         runOnUiThread(() -> {
+                            if (isDestroyed() || isFinishing() || token != modelRequest) return;
                             activeHandle = null;
                             onSuccess.accept(models);
                             setFetchButtonsEnabled(true);
@@ -659,6 +665,7 @@ public final class SettingsActivity extends Activity {
                     @Override
                     public void onError(String message) {
                         runOnUiThread(() -> {
+                            if (isDestroyed() || isFinishing() || token != modelRequest) return;
                             activeHandle = null;
                             setFetchButtonsEnabled(true);
                             status.setText(getString(R.string.models_load_failed, message));

@@ -26,6 +26,21 @@ public final class ZoomImageView extends ImageView {
     private float lastX;
     private float lastY;
     private boolean dragging;
+    private Uri current;
+    private boolean detailed;
+
+    private void upgrade() {
+        if (detailed || current == null || getDrawable() == null || currentScale < 1.35f) return;
+        detailed = true;
+        ChatImages.load(this, current, 2048, 2048, bitmap -> {
+            if (getDrawable() == null || getDrawable().getIntrinsicWidth() >= bitmap.getWidth()) return;
+            float ratio = getDrawable().getIntrinsicWidth() / (float) bitmap.getWidth();
+            super.setImageDrawable(new android.graphics.drawable.BitmapDrawable(getResources(), bitmap));
+            displayMatrix.preScale(ratio, ratio);
+            constrainMatrix();
+            setImageMatrix(displayMatrix);
+        });
+    }
     private SwipeListener swipeListener;
 
     public ZoomImageView(Context context, AttributeSet attributes) {
@@ -39,6 +54,7 @@ public final class ZoomImageView extends ImageView {
                 float bounded = Math.max(1f, Math.min(MAX_SCALE, desired));
                 float factor = bounded / currentScale;
                 currentScale = bounded;
+                upgrade();
                 displayMatrix.postScale(factor, factor, detector.getFocusX(), detector.getFocusY());
                 constrainMatrix();
                 setImageMatrix(displayMatrix);
@@ -58,6 +74,7 @@ public final class ZoomImageView extends ImageView {
                 } else {
                     float factor = 2f;
                     currentScale = factor;
+                    upgrade();
                     displayMatrix.postScale(factor, factor, event.getX(), event.getY());
                     constrainMatrix();
                     setImageMatrix(displayMatrix);
@@ -104,7 +121,9 @@ public final class ZoomImageView extends ImageView {
         displayMatrix.reset();
         setImageMatrix(displayMatrix);
         setImageDrawable(null);
-        ChatImages.load(this, uri, 2048, 2048, bitmap -> {
+        current = uri;
+        detailed = false;
+        ChatImages.load(this, uri, 768, 768, bitmap -> {
             setImageBitmap(bitmap);
             currentScale = 1f;
             configureBaseMatrix();

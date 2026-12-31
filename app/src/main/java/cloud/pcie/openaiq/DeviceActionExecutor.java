@@ -44,6 +44,8 @@ final class DeviceActionExecutor {
         audioManager = activity.getSystemService(AudioManager.class);
     }
 
+    void close() { handler.removeCallbacksAndMessages(null); }
+
     DeviceAction fromToolCall(OpenAiClient.ToolCall call) {
         if (call == null || call.name.isEmpty()) {
             return null;

@@ -67,14 +67,13 @@ public final class MainActivity extends Activity {
     private static final String MODE_WEATHER = "weather";
 
     private final ArrayList<ChatMessage> messages = new ArrayList<>();
-    private final ArrayList<OpenAiClient.ToolCall> pendingToolCalls = new ArrayList<>();
-    private final ExecutorService networkExecutor = Executors.newSingleThreadExecutor();
+    private AvatarController avatars;
     private final android.os.Handler streamUiHandler = new android.os.Handler(android.os.Looper.getMainLooper());
     private boolean streamRefreshPending;
     private final Runnable streamRefresh = () -> {
         streamRefreshPending = false;
         flushBuffer();
-        int index = messages.indexOf(this.activeMessage);
+        int index = messages.indexOf(this.chat.activeMessage);
         if (index >= 0) {
             this.adapter.notifyItemChanged(index, "content");
             scrollIfFollowing();
@@ -83,21 +82,20 @@ public final class MainActivity extends Activity {
     };
     private final ExecutorService fileExecutor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private OpenAiClient client;
-    private WeatherClient weatherClient;
-    private DeviceActionExecutor actionExecutor;
+    private ChatRepository chat;
+    private WeatherUseCase weather;
+    private int locationTicket;
+    private DeviceActionUseCase devices;
     private ConversationStore conversationStore;
-    private SpeechController speechController;
-    private VoiceConversationController voiceController;
+    private final VoiceConversationUseCase voice = new VoiceConversationUseCase(this::resumeListening);
 
     private MessageAdapter adapter;
     private RecyclerView messageList;
     private String chatId = "";
     private boolean loadingHistory = true;
     private int loadToken;
-    private boolean submittingImage;
+    private ImageGenerationRepository imageJobs;
     private boolean follow = true;
-    private final StringBuilder responseBuffer = new StringBuilder();
     private EditText messageInput;
     private ImageButton attachmentButton;
     private Button chatButton;
@@ -114,7 +112,6 @@ public final class MainActivity extends Activity {
     private View avatarDialog;
     private TextView avatarDialogRole;
     private TextView avatarDialogText;
-    private Live2DAvatarView live2dAvatar;
     private View avatarStage;
     private TextView avatarStatusText;
     private TextView voiceStatusText;
@@ -123,15 +120,9 @@ public final class MainActivity extends Activity {
     private View attachmentBar;
     private ImageView attachmentPreview;
     private TextView attachmentText;
-    private OpenAiClient.RequestHandle activeHandle;
-    private ChatMessage activeMessage;
-    private boolean busy;
-    private int requestGeneration;
     private String pendingImageUri = "";
     private String pendingImageMime = "";
     private String pendingImageName = "";
-    private long requestStartedAtMs;
-    private String activeMode = ChatMessage.MODE_CHAT;
     private String selectedMode = ChatMessage.MODE_CHAT;
     private boolean interactiveTextInput;
     private View chatViewSwitcher;
@@ -144,25 +135,21 @@ public final class MainActivity extends Activity {
     private String pendingDownloadMime = "image/png";
     private String pendingDownloadName = "ning-image.png";
     private boolean forceSpeakNextReply;
-    private boolean voiceLoop;
     private boolean foreground;
-    private final Runnable listenAgain = this::resumeListening;
 
     private void resumeListening() {
-        if (!voiceLoop || !foreground || busy || !avatarEnabled || interactiveTextInput
-                || !ChatMessage.MODE_CHAT.equals(selectedMode) || speechController.isActive()
-                || voiceController.isActive()) return;
+        if (!voice.continuous || !foreground || chat.busy || !avatarEnabled || interactiveTextInput
+                || !ChatMessage.MODE_CHAT.equals(selectedMode) || voice.player.isActive()
+                || voice.recorder.isActive()) return;
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             endVoiceLoop();
             return;
         }
-        voiceController.start();
+        voice.recorder.start();
     }
 
     private void endVoiceLoop() {
-        voiceLoop = false;
-        mainHandler.removeCallbacks(listenAgain);
-        if (voiceController != null) voiceController.cancel();
+        voice.stopListening();
         if (voiceStatusText != null) voiceStatusText.setText(R.string.tap_to_talk);
     }
     private boolean avatarReady;
@@ -191,17 +178,18 @@ public final class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
-        client = new OpenAiClient(getApplicationContext());
-        weatherClient = new WeatherClient(getApplicationContext());
+        chat = new ChatRepository(this);
+        weather = new WeatherUseCase(this);
         showAvatarWelcomeOnLaunch = savedInstanceState == null;
-        actionExecutor = new DeviceActionExecutor(this);
+        devices = new DeviceActionUseCase(this);
         conversationStore = new ConversationStore(this);
-        live2dAvatar = findViewById(R.id.live2dAvatar);
+        imageJobs = new ImageGenerationRepository(this, conversationStore);
+        avatars = new AvatarController(findViewById(R.id.live2dAvatar));
         avatarStage = findViewById(R.id.avatarStage);
         avatarStatusText = findViewById(R.id.avatarStatusText);
         voiceStatusText = findViewById(R.id.voiceStatusText);
         voiceButton = findViewById(R.id.voiceButton);
-        live2dAvatar.setListener(new Live2DAvatarView.Listener() {
+        avatars.view.setListener(new Live2DAvatarView.Listener() {
             @Override
             public void onReady(String modelName) {
                 avatarReady = true;
@@ -217,15 +205,14 @@ public final class MainActivity extends Activity {
                         Toast.LENGTH_LONG).show();
             }
         });
-        speechController = new SpeechController(this, new SpeechController.Listener() {
+        voice.player = new SpeechController(this, new SpeechController.Listener() {
             @Override
             public void onStateChanged(ChatMessage message, SpeechController.State state, int attempt) {
                 speechState = state;
                 if (state == SpeechController.State.IDLE) {
-                    if (voiceLoop && voiceController != null) {
-                        if (voiceController.monitoring()) voiceController.cancel();
-                        mainHandler.removeCallbacks(listenAgain);
-                        mainHandler.postDelayed(listenAgain, 360);
+                    if (voice.continuous && voice.recorder != null) {
+                        if (voice.recorder.monitoring()) voice.recorder.cancel();
+                        voice.scheduleResume();
                     }
                     speechDisplayMessage = null;
                     speechDisplayText = "";
@@ -233,21 +220,21 @@ public final class MainActivity extends Activity {
                 refreshMessages(false);
                 updateModeViews();
                 if (state == SpeechController.State.PREPARING) {
-                    live2dAvatar.setSpeaking(false);
+                    avatars.view.setSpeaking(false);
                     updateAvatarState();
                     statusText.setText(attempt == 1
                             ? getString(R.string.speech_preparing)
                             : getString(R.string.speech_retrying, attempt));
                 } else if (state == SpeechController.State.PLAYING) {
-                    if (voiceLoop && foreground && !voiceController.isActive()) {
+                    if (voice.continuous && foreground && !voice.recorder.isActive()) {
                         voiceStatusText.setText("连续对话中 · 点麦克风打断");
-                        voiceController.start(true);
+                        voice.recorder.start(true);
                     }
-                    live2dAvatar.setSpeaking(true);
+                    avatars.view.setSpeaking(true);
                     setAvatarState("answering", R.string.avatar_speaking);
                     statusText.setText(getString(R.string.tts_preview_playing));
                 } else {
-                    live2dAvatar.setSpeaking(false);
+                    avatars.view.setSpeaking(false);
                     updateAvatarState();
                     updateNodeStatus();
                 }
@@ -266,7 +253,7 @@ public final class MainActivity extends Activity {
                 speechState = SpeechController.State.IDLE;
                 refreshMessages(false);
                 updateModeViews();
-                live2dAvatar.setSpeaking(false);
+                avatars.view.setSpeaking(false);
                 updateAvatarState();
                 updateNodeStatus();
                 Toast.makeText(
@@ -298,7 +285,7 @@ public final class MainActivity extends Activity {
         attachmentText = findViewById(R.id.attachmentText);
         createWorkspaceViews();
         setupLake();
-        voiceController = new VoiceConversationController(this,
+        voice.recorder = new VoiceConversationController(this,
                 new VoiceConversationController.Listener() {
                     @Override
                     public void onStateChanged(VoiceConversationController.State state) {
@@ -307,9 +294,9 @@ public final class MainActivity extends Activity {
 
                     @Override
                     public void onSpeechDetected() {
-                        if (!voiceLoop || !foreground) { endVoiceLoop(); return; }
-                        if (busy) stopGeneration();
-                        speechController.stop();
+                        if (!voice.continuous || !foreground) { endVoiceLoop(); return; }
+                        if (chat.busy) stopGeneration();
+                        voice.player.stop();
                     }
 
                     @Override
@@ -352,7 +339,7 @@ public final class MainActivity extends Activity {
 
             @Override
             public void onDrawFrom(ChatMessage message) {
-                if (ImageGenerationService.snapshot(MainActivity.this).running) {
+                if (imageJobs.running()) {
                     Toast.makeText(MainActivity.this,"已有图片正在生成",Toast.LENGTH_SHORT).show();
                     return;
                 }
@@ -374,12 +361,12 @@ public final class MainActivity extends Activity {
 
             @Override
             public void onSpeak(ChatMessage message) {
-                speechController.toggle(message, AppSettings.load(MainActivity.this));
+                voice.player.toggle(message, AppSettings.load(MainActivity.this));
             }
 
             @Override
             public boolean isSpeaking(ChatMessage message) {
-                return speechController.isActive(message);
+                return voice.player.isActive(message);
             }
         });
         messageList.setLayoutManager(new LinearLayoutManager(this));
@@ -393,14 +380,15 @@ public final class MainActivity extends Activity {
         });
 
         restoreState(savedInstanceState);
-        reloadHistory(getIntent().getStringExtra(ImageGenerationService.EXTRA_CONVERSATION_ID));
+        reloadHistory(savedInstanceState == null ? getIntent().getStringExtra(ImageGenerationService.EXTRA_CONVERSATION_ID)
+                : savedInstanceState.getString("conversation_id"));
         imageWorkbench.restoreState(savedInstanceState);
         interactiveTextInput = savedInstanceState != null && savedInstanceState.getBoolean("chat_list_view");
 
         chatButton.setOnClickListener(view -> setChatView(true));
         imageButton.setOnClickListener(view -> setSelectedMode(ChatMessage.MODE_IMAGE));
         sendButton.setOnClickListener(view -> {
-            if (busy) {
+            if (chat.busy) {
                 stopGeneration();
             } else if (ChatMessage.MODE_IMAGE.equals(selectedMode)) {
                 sendImageMessage();
@@ -411,8 +399,8 @@ public final class MainActivity extends Activity {
         attachmentButton.setOnClickListener(view -> pickImage());
         voiceButton.setOnLongClickListener(view -> {
             endVoiceLoop();
-            if (busy) stopGeneration();
-            speechController.stop();
+            if (chat.busy) stopGeneration();
+            voice.player.stop();
             return true;
         });
         voiceButton.setOnClickListener(view -> toggleVoiceConversation());
@@ -434,7 +422,7 @@ public final class MainActivity extends Activity {
         });
         findViewById(R.id.historyButton).setOnClickListener(view -> {
             endVoiceLoop();
-            if (busy) stopGeneration();
+            if (chat.busy) stopGeneration();
             startActivityForResult(new Intent(this, HistoryActivity.class), REQUEST_HISTORY);
         });
         findViewById(R.id.newConversationButton).setOnClickListener(view -> startNewConversation());
@@ -458,11 +446,8 @@ public final class MainActivity extends Activity {
     protected void onStart() {
         super.onStart();
         IntentFilter filter = new IntentFilter(ImageGenerationService.ACTION_EVENT);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(imageJobReceiver, filter, RECEIVER_NOT_EXPORTED);
-        } else {
-            registerReceiver(imageJobReceiver, filter);
-        }
+        androidx.core.content.ContextCompat.registerReceiver(this, imageJobReceiver, filter,
+                androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED);
         imageJobReceiverRegistered = true;
         syncImageJobState();
     }
@@ -471,7 +456,7 @@ public final class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         foreground = true;
-        live2dAvatar.onResume();
+        avatars.view.onResume();
         applyAvatarSettings();
         updateNodeStatus();
     }
@@ -480,13 +465,14 @@ public final class MainActivity extends Activity {
     protected void onPause() {
         foreground = false;
         endVoiceLoop();
-        live2dAvatar.onPause();
+        avatars.view.onPause();
         super.onPause();
     }
 
     @Override
     protected void onSaveInstanceState(Bundle outState) {
         super.onSaveInstanceState(outState);
+        if (!loadingHistory) outState.putString("conversation_id", chatId);
         outState.putString(STATE_DRAFT, messageInput.getText().toString());
         outState.putBoolean("chat_list_view", interactiveTextInput);
         outState.putString("selected_workspace", selectedMode);
@@ -506,8 +492,8 @@ public final class MainActivity extends Activity {
             imageJobReceiverRegistered = false;
         }
         endVoiceLoop();
-        speechController.stop();
-        if (busy) { flushBuffer(); saveConversation(); }
+        voice.player.stop();
+        if (chat.busy) { flushBuffer(); saveConversation(); }
         super.onStop();
     }
 
@@ -530,18 +516,19 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
-        requestGeneration++;
+        chat.requestGeneration++;
         streamUiHandler.removeCallbacksAndMessages(null);
         cancelLocationLookup();
-        if (activeHandle != null) {
-            activeHandle.cancel();
-        }
+        chat.cancel();
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        networkExecutor.shutdownNow();
+        weather.close();
+        devices.close();
+        chat.close();
+        mainHandler.removeCallbacksAndMessages(null);
+
         fileExecutor.shutdownNow();
-        voiceController.release();
-        speechController.release();
-        live2dAvatar.destroy();
+        voice.close();
+        avatars.close();
         imageWorkbench.release();
         super.onDestroy();
     }
@@ -558,10 +545,10 @@ public final class MainActivity extends Activity {
             pendingLocationWeatherGeneration = -1;
             if (grantResults.length > 0
                     && grantResults[0] == PackageManager.PERMISSION_GRANTED
-                    && busy
-                    && generation == requestGeneration) {
+                    && chat.busy
+                    && generation == chat.requestGeneration) {
                 startLocationLookup(days, generation);
-            } else if (busy && generation == requestGeneration) {
+            } else if (chat.busy && generation == chat.requestGeneration) {
                 failWeatherRequest(
                         "未获得定位权限。请允许近似位置权限，或直接告诉我要查询的城市。");
             }
@@ -636,10 +623,10 @@ public final class MainActivity extends Activity {
 
     private void toggleVoiceConversation() {
         if (loadingHistory) return;
-        if (voiceController.monitoring()) voiceController.cancel();
-        if (busy) stopGeneration();
-        if (voiceController.isActive()) {
-            voiceController.finish();
+        if (voice.recorder.monitoring()) voice.recorder.cancel();
+        if (chat.busy) stopGeneration();
+        if (voice.recorder.isActive()) {
+            voice.recorder.finish();
             return;
         }
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
@@ -653,14 +640,14 @@ public final class MainActivity extends Activity {
     }
 
     private void startVoiceConversation() {
-        if (busy) {
+        if (chat.busy) {
             return;
         }
-        speechController.stop();
+        voice.player.stop();
         messageInput.setText("");
         hideKeyboard();
-        voiceLoop = getSharedPreferences("voice_options", MODE_PRIVATE).getBoolean("continuous", false);
-        voiceController.start();
+        voice.continuous = getSharedPreferences("voice_options", MODE_PRIVATE).getBoolean("continuous", false);
+        voice.recorder.start();
     }
 
     private void showInteractiveKeyboard() {
@@ -683,19 +670,19 @@ public final class MainActivity extends Activity {
     }
 
     private void onInteractiveAudioAction() {
-        if (voiceLoop) { endVoiceLoop(); speechController.stop(); if (busy) stopGeneration(); return; }
-        if (busy) {
+        if (voice.continuous) { endVoiceLoop(); voice.player.stop(); if (chat.busy) stopGeneration(); return; }
+        if (chat.busy) {
             stopGeneration();
             return;
         }
-        if (speechController.isActive()) {
-            speechController.stop();
+        if (voice.player.isActive()) {
+            voice.player.stop();
             return;
         }
         for (int index = messages.size() - 1; index >= 0; index--) {
             ChatMessage message = messages.get(index);
             if (ChatMessage.ROLE_ASSISTANT.equals(message.role) && message.isSpeakable()) {
-                speechController.speak(message, AppSettings.load(this));
+                voice.player.speak(message, AppSettings.load(this));
                 return;
             }
         }
@@ -705,7 +692,7 @@ public final class MainActivity extends Activity {
         if (!activeAvatarSupportsViewModes) return;
         avatarFullBody = !avatarFullBody;
         AppSettings.saveAvatarFullBody(this, avatarFullBody);
-        live2dAvatar.setViewMode(avatarFullBody);
+        avatars.view.setViewMode(avatarFullBody);
         updateAvatarViewIcon();
     }
 
@@ -732,7 +719,7 @@ public final class MainActivity extends Activity {
             return;
         }
         forceSpeakNextReply = true;
-        live2dAvatar.triggerGesture();
+        avatars.view.triggerGesture();
         sendChatMessage();
     }
 
@@ -746,7 +733,7 @@ public final class MainActivity extends Activity {
         voiceButton.setImageTintList(android.content.res.ColorStateList.valueOf(
                 android.graphics.Color.WHITE));
         if (state == VoiceConversationController.State.LISTENING) {
-            if (voiceLoop) voiceStatusText.setText("连续聆听中 · 长按麦克风结束");
+            if (voice.continuous) voiceStatusText.setText("连续聆听中 · 长按麦克风结束");
             else voiceStatusText.setText(R.string.voice_listening);
             setAvatarState("listening", R.string.avatar_listening);
         } else if (state == VoiceConversationController.State.PROCESSING) {
@@ -759,7 +746,7 @@ public final class MainActivity extends Activity {
     }
 
     private void setAvatarState(String state, int statusTextResource) {
-        live2dAvatar.setAvatarState(state);
+        avatars.view.setAvatarState(state);
         if (avatarReady) {
             avatarStatusText.setText("●  " + avatarStateLabel(statusTextResource));
         }
@@ -793,67 +780,49 @@ public final class MainActivity extends Activity {
                 ? parts[1].toUpperCase(java.util.Locale.ROOT) : "");
         ((TextView)findViewById(R.id.lakeChatName)).setText(avatarEnabled
                 ? "和" + parts[0] + "聊天" : "对话");
-        ImageView portrait = findViewById(R.id.lakeAvatar);
-        portrait.setVisibility(avatarEnabled ? View.VISIBLE : View.GONE);
-        if (avatar != null && avatarEnabled && !avatar.id.equals(portrait.getTag())) {
-            portrait.setTag(avatar.id);
-            portrait.setImageDrawable(null);
-            networkExecutor.execute(() -> {
-                try (java.io.InputStream source = OfflineAssets.open(getAssets(),"live2d/"+avatar.preview)) {
-                    android.graphics.Bitmap bitmap = android.graphics.BitmapFactory.decodeStream(source);
-                    if (bitmap == null) return;
-                    int size = Math.min(bitmap.getWidth(),bitmap.getHeight());
-                    if ("hiyori".equals(avatar.id)) size = Math.min(size,120);
-                    android.graphics.Bitmap crop = android.graphics.Bitmap.createBitmap(bitmap,
-                            (bitmap.getWidth()-size)/2,0,size,size);
-                    runOnUiThread(() -> {
-                        if (!isDestroyed() && avatar.id.equals(portrait.getTag())) portrait.setImageBitmap(crop);
-                    });
-                } catch (java.io.IOException ignored) { }
-            });
-        }
+        avatars.bind(findViewById(R.id.lakeAvatar), avatar, avatarEnabled);
         updateAvatarDialog();
         if (!avatarEnabled) {
             endVoiceLoop();
-            live2dAvatar.setSpeaking(false);
+            avatars.view.setSpeaking(false);
             return;
         }
         if (!settings.avatarId.equals(activeAvatarId)) {
             activeAvatarId = settings.avatarId;
             avatarReady = false;
             avatarStatusText.setText("正在加载");
-            live2dAvatar.setModel(settings.avatarId);
+            avatars.view.setModel(settings.avatarId);
         } else {
             updateAvatarState();
         }
-        live2dAvatar.setViewMode(activeAvatarSupportsViewModes ? avatarFullBody : true);
+        avatars.view.setViewMode(activeAvatarSupportsViewModes ? avatarFullBody : true);
         updateAvatarViewIcon();
     }
 
     private void updateAvatarState() {
-        if (voiceController != null && voiceController.isActive()) {
+        if (voice.recorder != null && voice.recorder.isActive()) {
             return;
         }
         if (speechState == SpeechController.State.PLAYING) {
-            live2dAvatar.setSpeaking(true);
+            avatars.view.setSpeaking(true);
             setAvatarState("answering", R.string.avatar_speaking);
         } else if (speechState == SpeechController.State.PREPARING) {
-            live2dAvatar.setSpeaking(false);
-            boolean waitingForReply = busy && activeMessage != null && activeMessage.content.trim().isEmpty();
+            avatars.view.setSpeaking(false);
+            boolean waitingForReply = chat.busy && chat.activeMessage != null && chat.activeMessage.content.trim().isEmpty();
             setAvatarState(waitingForReply ? "thinking" : "answering",
                     waitingForReply ? R.string.avatar_thinking : R.string.avatar_answering);
-        } else if (busy) {
-            boolean answering = activeMessage != null && !activeMessage.content.trim().isEmpty();
+        } else if (chat.busy) {
+            boolean answering = chat.activeMessage != null && !chat.activeMessage.content.trim().isEmpty();
             setAvatarState(answering ? "answering" : "thinking",
                     answering ? R.string.avatar_answering : R.string.avatar_thinking);
         } else {
-            live2dAvatar.setSpeaking(false);
+            avatars.view.setSpeaking(false);
             setAvatarState("idle", R.string.avatar_ready);
         }
     }
 
     private void sendChatMessage() {
-        if (loadingHistory || busy) return;
+        if (loadingHistory || chat.busy) return;
         follow = true;
         String text = messageInput.getText().toString().trim();
         if (text.isEmpty() && pendingImageUri.isEmpty()) {
@@ -861,10 +830,10 @@ public final class MainActivity extends Activity {
         }
 
         AppSettings settings = AppSettings.load(this);
-        DeviceAction localAction = pendingImageUri.isEmpty()
-                ? LocalIntentParser.parse(text)
+        DeviceActionExecutor.Result result = pendingImageUri.isEmpty()
+                ? devices.local(text)
                 : null;
-        if (localAction != null) {
+        if (result != null) {
             showAvatarWelcomeOnLaunch = false;
             long localStartedAt = SystemClock.elapsedRealtime();
             ChatMessage userMessage = new ChatMessage(ChatMessage.ROLE_USER, text);
@@ -872,7 +841,7 @@ public final class MainActivity extends Activity {
             messages.add(userMessage);
             messageInput.setText("");
             hideKeyboard();
-            DeviceActionExecutor.Result result = actionExecutor.execute(localAction);
+
             ChatMessage reply = new ChatMessage(ChatMessage.ROLE_ASSISTANT, result.message);
             reply.mode = ChatMessage.MODE_CHAT;
             reply.error = !result.success;
@@ -884,7 +853,7 @@ public final class MainActivity extends Activity {
             boolean shouldSpeak = forceSpeakNextReply || settings.autoSpeak;
             forceSpeakNextReply = false;
             if (shouldSpeak && reply.isSpeakable()) {
-                speechController.speak(reply, settings);
+                voice.player.speak(reply, settings);
             }
             return;
         }
@@ -915,8 +884,8 @@ public final class MainActivity extends Activity {
     }
 
     private void sendImageMessage() {
-        if (loadingHistory || submittingImage) return;
-        if (ImageGenerationService.snapshot(this).running) {
+        if (loadingHistory || imageJobs.submitting) return;
+        if (imageJobs.running()) {
             Toast.makeText(this, "已有生图任务正在后台运行", Toast.LENGTH_SHORT).show();
             return;
         }
@@ -958,37 +927,37 @@ public final class MainActivity extends Activity {
             ChatMessage responseMessage,
             String userText) {
         showAvatarWelcomeOnLaunch = false;
-        speechController.stop();
-        activeMessage = responseMessage;
-        activeMode = ChatMessage.MODE_CHAT;
-        responseBuffer.setLength(0);
-        activeMessage.content = "";
-        activeMessage.error = false;
-        activeMessage.retryable = false;
-        activeMessage.meta = "";
-        pendingToolCalls.clear();
+        voice.player.stop();
+        chat.activeMessage = responseMessage;
+        chat.activeMode = ChatMessage.MODE_CHAT;
+        chat.responseBuffer.setLength(0);
+        chat.activeMessage.content = "";
+        chat.activeMessage.error = false;
+        chat.activeMessage.retryable = false;
+        chat.activeMessage.meta = "";
+        chat.pendingToolCalls.clear();
         setBusy(true);
         refreshMessages();
 
         boolean streamSpeech = forceSpeakNextReply || settings.autoSpeak;
         forceSpeakNextReply = false;
         if (streamSpeech) {
-            speechController.startStreaming(responseMessage, settings);
+            voice.player.startStreaming(responseMessage, settings);
         }
 
-        int generation = ++requestGeneration;
-        requestStartedAtMs = SystemClock.elapsedRealtime();
-        activeHandle = client.stream(networkExecutor, settings, requestMessages, new OpenAiClient.Listener() {
+        int generation = ++chat.requestGeneration;
+        chat.requestStartedAtMs = SystemClock.elapsedRealtime();
+        chat.stream(settings, requestMessages, new OpenAiClient.Listener() {
             @Override
             public void onDelta(String delta) {
-                runOnUiThread(() -> {
-                    if (!busy || generation != requestGeneration || activeMessage == null) {
+                onUi(() -> {
+                    if (!chat.busy || generation != chat.requestGeneration || chat.activeMessage == null) {
                         return;
                     }
-                    boolean firstDelta = responseBuffer.length() == 0;
-                    responseBuffer.append(delta);
+                    boolean firstDelta = chat.responseBuffer.length() == 0;
+                    chat.responseBuffer.append(delta);
                     if (firstDelta) flushBuffer();
-                    speechController.appendStreamingText(activeMessage, delta);
+                    voice.player.appendStreamingText(chat.activeMessage, delta);
                     if (firstDelta) {
                         updateAvatarState();
                     }
@@ -998,66 +967,66 @@ public final class MainActivity extends Activity {
 
             @Override
             public void onToolCall(OpenAiClient.ToolCall call) {
-                runOnUiThread(() -> {
-                    if (busy && generation == requestGeneration && pendingToolCalls.size() < 3) {
-                        pendingToolCalls.add(call);
+                onUi(() -> {
+                    if (chat.busy && generation == chat.requestGeneration && chat.pendingToolCalls.size() < 3) {
+                        chat.pendingToolCalls.add(call);
                     }
                 });
             }
 
             @Override
             public void onComplete() {
-                runOnUiThread(() -> {
-                    if (!busy || generation != requestGeneration) {
+                onUi(() -> {
+                    if (!chat.busy || generation != chat.requestGeneration) {
                         return;
                     }
                     flushBuffer();
                     OpenAiClient.ToolCall imageCall = findImageToolCall();
-                    if (activeMessage != null && imageCall != null) {
+                    if (chat.activeMessage != null && imageCall != null) {
                         String imagePrompt = readImagePrompt(imageCall);
                         if (imagePrompt.isEmpty()) {
-                            activeMessage.content = "生图工具没有提供有效的图片描述。";
-                            activeMessage.error = true;
-                            activeMessage.retryable = true;
-                            pendingToolCalls.clear();
-                            activeMessage.meta = formatModelDuration(elapsedRequestMs());
+                            chat.activeMessage.content = "生图工具没有提供有效的图片描述。";
+                            chat.activeMessage.error = true;
+                            chat.activeMessage.retryable = true;
+                            chat.pendingToolCalls.clear();
+                            chat.activeMessage.meta = formatModelDuration(elapsedRequestMs());
                             finishRequest();
                             return;
                         } else if (!settings.isImageConfigured()) {
-                            activeMessage.content = "请先在设置中选择生图模型。";
-                            activeMessage.error = true;
-                            activeMessage.retryable = true;
-                            pendingToolCalls.clear();
-                            activeMessage.meta = formatModelDuration(elapsedRequestMs());
+                            chat.activeMessage.content = "请先在设置中选择生图模型。";
+                            chat.activeMessage.error = true;
+                            chat.activeMessage.retryable = true;
+                            chat.pendingToolCalls.clear();
+                            chat.activeMessage.meta = formatModelDuration(elapsedRequestMs());
                             finishRequest();
                             return;
                         } else {
-                            pendingToolCalls.clear();
-                            activeMessage.mode = ChatMessage.MODE_IMAGE;
-                            activeMessage.imagePrompt = imagePrompt;
+                            chat.pendingToolCalls.clear();
+                            chat.activeMessage.mode = ChatMessage.MODE_IMAGE;
+                            chat.activeMessage.imagePrompt = imagePrompt;
                             beginImageRequest(
                                     settings,
                                     imagePrompt,
-                                    activeMessage,
+                                    chat.activeMessage,
                                     latestReferenceImage(requestMessages));
                             return;
                         }
                     }
                     OpenAiClient.ToolCall weatherCall = findWeatherToolCall();
-                    if (activeMessage != null && weatherCall != null) {
-                        pendingToolCalls.clear();
+                    if (chat.activeMessage != null && weatherCall != null) {
+                        chat.pendingToolCalls.clear();
                         beginWeatherRequest(weatherCall, generation);
                         return;
                     }
-                    if (activeMessage != null && !pendingToolCalls.isEmpty()) {
-                        appendToolResults(activeMessage, userText);
-                    } else if (activeMessage != null && activeMessage.content.trim().isEmpty()) {
-                        activeMessage.content = "模型未返回文本或工具调用。";
-                        activeMessage.error = true;
-                        activeMessage.retryable = true;
+                    if (chat.activeMessage != null && !chat.pendingToolCalls.isEmpty()) {
+                        devices.appendToolResults(chat.pendingToolCalls, chat.activeMessage, userText);
+                    } else if (chat.activeMessage != null && chat.activeMessage.content.trim().isEmpty()) {
+                        chat.activeMessage.content = "模型未返回文本或工具调用。";
+                        chat.activeMessage.error = true;
+                        chat.activeMessage.retryable = true;
                     }
-                    if (activeMessage != null) {
-                        activeMessage.meta = formatModelDuration(elapsedRequestMs());
+                    if (chat.activeMessage != null) {
+                        chat.activeMessage.meta = formatModelDuration(elapsedRequestMs());
                     }
                     finishRequest();
                 });
@@ -1065,16 +1034,16 @@ public final class MainActivity extends Activity {
 
             @Override
             public void onError(String error) {
-                runOnUiThread(() -> {
-                    if (!busy || generation != requestGeneration) {
+                onUi(() -> {
+                    if (!chat.busy || generation != chat.requestGeneration) {
                         return;
                     }
-                    if (activeMessage != null) {
-                        activeMessage.content = (responseBuffer.length() == 0 ? "" : responseBuffer + "\n\n")
+                    if (chat.activeMessage != null) {
+                        chat.activeMessage.content = (chat.responseBuffer.length() == 0 ? "" : chat.responseBuffer + "\n\n")
                                 + "请求失败：" + error;
-                        activeMessage.error = true;
-                        activeMessage.retryable = true;
-                        activeMessage.meta = formatModelDuration(elapsedRequestMs());
+                        chat.activeMessage.error = true;
+                        chat.activeMessage.retryable = true;
+                        chat.activeMessage.meta = formatModelDuration(elapsedRequestMs());
                     }
                     finishRequest();
                 });
@@ -1087,42 +1056,40 @@ public final class MainActivity extends Activity {
             String prompt,
             ChatMessage responseMessage,
             ChatMessage referenceImage) {
-        boolean fromChat = activeMessage == responseMessage;
+        boolean fromChat = chat.activeMessage == responseMessage;
         boolean announce = avatarEnabled && fromChat;
         if (fromChat) {
-            speechController.stop();
-            activeMessage = null;
-            activeHandle = null;
-            pendingToolCalls.clear();
-            ++requestGeneration;
+            voice.player.stop();
+            chat.activeMessage = null;
+            chat.activeHandle = null;
+            chat.pendingToolCalls.clear();
+            ++chat.requestGeneration;
             setBusy(false);
         }
         responseMessage.mode = ChatMessage.MODE_IMAGE;
         responseMessage.imagePrompt = prompt;
         responseMessage.error = responseMessage.retryable = false;
         responseMessage.meta = "";
-        if (submittingImage || ImageGenerationService.snapshot(this).running) {
+        if (imageJobs.submitting || imageJobs.running()) {
             responseMessage.content = "已有生图任务，请在完成后重试";
             responseMessage.error = responseMessage.retryable = true;
             persistMessages(responseMessage.id, null);
             refreshMessages();
             return;
         }
-        submittingImage = true;
+        imageJobs.submitting = true;
         responseMessage.content = announce ? getString(R.string.avatar_image_generation_started) : "正在后台生成图片…";
-        if (announce) speechController.speak(responseMessage, settings);
+        if (announce) voice.player.speak(responseMessage, settings);
         requestNotificationPermission();
-        persistMessages(responseMessage.id, id -> {
-            submittingImage = false;
-            try {
-                ImageGenerationService.start(this, id, responseMessage, referenceImage);
-            } catch (RuntimeException e) {
+        persistMessages(responseMessage.id, imageJobs.submission(responseMessage, referenceImage, ok -> onUi(() -> {
+            imageJobs.submitting = false;
+            if (!ok && messages.contains(responseMessage)) {
                 responseMessage.content = "任务启动失败，请重试";
                 responseMessage.error = responseMessage.retryable = true;
-                ConversationStore.IO.execute(() -> conversationStore.updateMessage(id, responseMessage));
+                refreshMessages();
             }
-            updateWorkbenchStatus();
-        });
+            syncImageJobState();
+        })));
         refreshMessages();
     }
 
@@ -1138,15 +1105,12 @@ public final class MainActivity extends Activity {
 
     private void handleImageJobEvent(Intent intent) {
         if (intent == null) return;
-        String conversationId = intent.getStringExtra(ImageGenerationService.EXTRA_CONVERSATION_ID);
-        String responseId = intent.getStringExtra(ImageGenerationService.EXTRA_RESPONSE_ID);
-        String state = intent.getStringExtra(ImageGenerationService.EXTRA_STATE);
         syncImageJobState();
     }
 
     private void syncImageJobState() {
         String current = chatId;
-        ImageGenerationService.Snapshot job = ImageGenerationService.snapshot(this);
+        ImageGenerationService.Snapshot job = imageJobs.snapshot();
         ConversationStore.IO.execute(() -> {
             ChatMessage updated;
             ArrayList<ChatMessage> gallery;
@@ -1158,7 +1122,7 @@ public final class MainActivity extends Activity {
                 android.util.Log.w("NingHistory", "Gallery unavailable", e);
                 return;
             }
-            runOnUiThread(() -> {
+            onUi(() -> {
                 if (isDestroyed()) return;
                 if (updated != null && current.equals(chatId)) {
                     int index = messages.indexOf(findMessage(updated.id));
@@ -1183,7 +1147,7 @@ public final class MainActivity extends Activity {
     }
 
     private OpenAiClient.ToolCall findImageToolCall() {
-        for (OpenAiClient.ToolCall call : pendingToolCalls) {
+        for (OpenAiClient.ToolCall call : chat.pendingToolCalls) {
             if ("generate_image".equals(call.name)) {
                 return call;
             }
@@ -1192,7 +1156,7 @@ public final class MainActivity extends Activity {
     }
 
     private OpenAiClient.ToolCall findWeatherToolCall() {
-        for (OpenAiClient.ToolCall call : pendingToolCalls) {
+        for (OpenAiClient.ToolCall call : chat.pendingToolCalls) {
             if ("get_weather".equals(call.name)) {
                 return call;
             }
@@ -1214,17 +1178,17 @@ public final class MainActivity extends Activity {
             forecastDays = 3;
             useCurrentLocation = true;
         }
-        activeHandle = null;
-        activeMode = MODE_WEATHER;
+        chat.activeHandle = null;
+        chat.activeMode = MODE_WEATHER;
         if (useCurrentLocation || location.isEmpty() || isCurrentLocationName(location)) {
             beginCurrentLocationWeather(forecastDays, generation);
             return;
         }
         String queryLocation = location;
         int queryDays = forecastDays;
-        activeMessage.content = "正在查询" + queryLocation + "的天气…";
+        chat.activeMessage.content = "正在查询" + queryLocation + "的天气…";
         refreshMessages();
-        executeWeatherRequest(generation, () -> weatherClient.query(queryLocation, queryDays));
+        executeWeatherRequest(generation, client -> client.query(queryLocation, queryDays));
     }
 
     private boolean isCurrentLocationName(String location) {
@@ -1237,7 +1201,7 @@ public final class MainActivity extends Activity {
     }
 
     private void beginCurrentLocationWeather(int days, int generation) {
-        activeMessage.content = "正在获取当前位置…";
+        chat.activeMessage.content = "正在获取当前位置…";
         refreshMessages();
         if (checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION)
                 != PackageManager.PERMISSION_GRANTED) {
@@ -1277,9 +1241,11 @@ public final class MainActivity extends Activity {
             return;
         }
         fallbackLocation = best;
-        activeMessage.content = "正在定位并查询天气…";
+        chat.activeMessage.content = "正在定位并查询天气…";
         refreshMessages();
+        int ticket = locationTicket;
         activeLocationListener = location -> {
+            if (ticket != locationTicket || generation != chat.requestGeneration || isDestroyed()) return;
             cancelLocationLookup();
             queryWeatherAtLocation(location, days, generation);
         };
@@ -1313,9 +1279,10 @@ public final class MainActivity extends Activity {
             return;
         }
         locationTimeout = () -> {
+            if (ticket != locationTicket || generation != chat.requestGeneration) return;
             Location fallback = fallbackLocation;
             cancelLocationLookup();
-            if (!busy || generation != requestGeneration) {
+            if (!chat.busy || generation != chat.requestGeneration) {
                 return;
             }
             if (fallback != null) {
@@ -1328,63 +1295,45 @@ public final class MainActivity extends Activity {
     }
 
     private void queryWeatherAtLocation(Location location, int days, int generation) {
-        if (!busy || generation != requestGeneration || activeMessage == null) {
+        if (!chat.busy || generation != chat.requestGeneration || chat.activeMessage == null) {
             return;
         }
         double latitude = location.getLatitude();
         double longitude = location.getLongitude();
-        activeMessage.content = "已获取当前位置，正在查询天气…";
+        chat.activeMessage.content = "已获取当前位置，正在查询天气…";
         refreshMessages();
         executeWeatherRequest(
                 generation,
-                () -> weatherClient.query(latitude, longitude, days));
+                client -> client.query(latitude, longitude, days));
     }
 
-    private void executeWeatherRequest(int generation, WeatherQuery query) {
-        networkExecutor.execute(() -> {
-            try {
-                String result = query.execute();
-                runOnUiThread(() -> {
-                    if (!busy || generation != requestGeneration || activeMessage == null) {
-                        return;
-                    }
-                    activeMessage.content = result;
-                    activeMessage.error = false;
-                    activeMessage.retryable = false;
-                    activeMessage.meta = formatModelDuration(elapsedRequestMs());
-                    finishRequest();
-                });
-            } catch (Exception exception) {
-                String message = exception.getMessage() == null
-                        ? "无法连接天气服务"
-                        : exception.getMessage();
-                runOnUiThread(() -> {
-                    if (!busy || generation != requestGeneration || activeMessage == null) {
-                        return;
-                    }
-                    activeMessage.content = "天气查询失败：" + message;
-                    activeMessage.error = true;
-                    activeMessage.retryable = true;
-                    activeMessage.meta = formatModelDuration(elapsedRequestMs());
-                    finishRequest();
-                });
-            }
-        });
+    private void executeWeatherRequest(int generation, WeatherUseCase.Query query) {
+        weather.execute(query, (answer, error) -> onUi(() -> {
+            if (!chat.busy || generation != chat.requestGeneration || chat.activeMessage == null) return;
+            if (error != null) { failWeatherRequest(error); return; }
+            chat.activeMessage.content = answer;
+            chat.activeMessage.error = false;
+            chat.activeMessage.retryable = false;
+            chat.activeMessage.meta = formatModelDuration(elapsedRequestMs());
+            finishRequest();
+        }));
     }
 
     private void failWeatherRequest(String message) {
         cancelLocationLookup();
-        if (activeMessage == null) {
+        if (chat.activeMessage == null) {
             return;
         }
-        activeMessage.content = "天气查询失败：" + message;
-        activeMessage.error = true;
-        activeMessage.retryable = true;
-        activeMessage.meta = formatModelDuration(elapsedRequestMs());
+        chat.activeMessage.content = "天气查询失败：" + message;
+        chat.activeMessage.error = true;
+        chat.activeMessage.retryable = true;
+        chat.activeMessage.meta = formatModelDuration(elapsedRequestMs());
         finishRequest();
     }
 
     private void cancelLocationLookup() {
+        locationTicket++;
+        weather.cancel();
         if (locationTimeout != null) {
             mainHandler.removeCallbacks(locationTimeout);
             locationTimeout = null;
@@ -1400,9 +1349,6 @@ public final class MainActivity extends Activity {
         fallbackLocation = null;
     }
 
-    private interface WeatherQuery {
-        String execute() throws Exception;
-    }
 
     private String readImagePrompt(OpenAiClient.ToolCall call) {
         try {
@@ -1414,7 +1360,7 @@ public final class MainActivity extends Activity {
     }
 
     private void retryMessage(int position) {
-        if (loadingHistory || busy || position <= 0 || position >= messages.size()) {
+        if (loadingHistory || chat.busy || position <= 0 || position >= messages.size()) {
             return;
         }
         ChatMessage response = messages.get(position);
@@ -1456,57 +1402,55 @@ public final class MainActivity extends Activity {
     }
 
     private void stopGeneration() {
-        if (!busy) {
+        if (!chat.busy) {
             return;
         }
-        if (ChatMessage.MODE_IMAGE.equals(activeMode)) {
-            ImageGenerationService.cancel(this);
+        if (ChatMessage.MODE_IMAGE.equals(chat.activeMode)) {
+            imageJobs.cancel();
             return;
         }
         flushBuffer();
-        requestGeneration++;
+        chat.requestGeneration++;
         cancelLocationLookup();
         pendingLocationWeatherGeneration = -1;
-        if (activeHandle != null) {
-            activeHandle.cancel();
+        chat.cancel();
+        if (chat.activeMessage != null && chat.activeMessage.content.trim().isEmpty()) {
+            chat.activeMessage.content = "已停止生成。";
         }
-        if (activeMessage != null && activeMessage.content.trim().isEmpty()) {
-            activeMessage.content = "已停止生成。";
+        if (chat.activeMessage != null && ChatMessage.MODE_IMAGE.equals(chat.activeMode)) {
+            chat.activeMessage.content = "已停止生成图片。";
+            voice.player.stop();
+        } else if (chat.activeMessage != null && MODE_WEATHER.equals(chat.activeMode)) {
+            chat.activeMessage.content = "已停止天气查询。";
         }
-        if (activeMessage != null && ChatMessage.MODE_IMAGE.equals(activeMode)) {
-            activeMessage.content = "已停止生成图片。";
-            speechController.stop();
-        } else if (activeMessage != null && MODE_WEATHER.equals(activeMode)) {
-            activeMessage.content = "已停止天气查询。";
+        if (chat.activeMessage != null) {
+            chat.activeMessage.error = true;
+            chat.activeMessage.retryable = true;
+            chat.activeMessage.meta = "已停止 · " + formatDuration(elapsedRequestMs());
         }
-        if (activeMessage != null) {
-            activeMessage.error = true;
-            activeMessage.retryable = true;
-            activeMessage.meta = "已停止 · " + formatDuration(elapsedRequestMs());
-        }
-        pendingToolCalls.clear();
+        chat.pendingToolCalls.clear();
         finishRequest();
     }
 
     private void finishRequest() {
         cancelLocationLookup();
-        ChatMessage completedMessage = activeMessage;
-        if (completedMessage != null && completedMessage.error && !voiceController.isActive()) endVoiceLoop();
-        boolean streamingSpeech = speechController.isStreaming(completedMessage);
+        ChatMessage completedMessage = chat.activeMessage;
+        if (completedMessage != null && completedMessage.error && !voice.recorder.isActive()) endVoiceLoop();
+        boolean streamingSpeech = voice.player.isStreaming(completedMessage);
         if (streamingSpeech) {
             if (completedMessage.isSpeakable()) {
-                speechController.finishStreaming(completedMessage, completedMessage.content);
+                voice.player.finishStreaming(completedMessage, completedMessage.content);
             } else {
-                speechController.stop();
+                voice.player.stop();
             }
         }
         forceSpeakNextReply = false;
-        activeHandle = null;
-        activeMessage = null;
-        activeMode = ChatMessage.MODE_CHAT;
-        pendingToolCalls.clear();
+        chat.activeHandle = null;
+        chat.activeMessage = null;
+        chat.activeMode = ChatMessage.MODE_CHAT;
+        chat.pendingToolCalls.clear();
         setBusy(false);
-        if (voiceLoop && !speechController.isActive()) mainHandler.postDelayed(listenAgain, 360);
+        if (voice.continuous && !voice.player.isActive()) voice.scheduleResume();
         saveConversation();
         refreshMessages();
         updateNodeStatus();
@@ -1516,7 +1460,7 @@ public final class MainActivity extends Activity {
         if (messages.isEmpty()) {
             return;
         }
-        if (ImageGenerationService.snapshot(this).running) {
+        if (imageJobs.running()) {
             Toast.makeText(this, R.string.stop_before_delete, Toast.LENGTH_SHORT).show();
             return;
         }
@@ -1526,7 +1470,7 @@ public final class MainActivity extends Activity {
                 .setNegativeButton(R.string.cancel, null)
                 .setPositiveButton(R.string.clear_chat, (dialog, which) -> {
                     stopGeneration();
-                    speechController.stop();
+                    voice.player.stop();
                     messages.clear();
                     showAvatarWelcomeOnLaunch = true;
                     saveConversation();
@@ -1539,8 +1483,8 @@ public final class MainActivity extends Activity {
     private void startNewConversation() {
         endVoiceLoop();
         if (loadingHistory) return;
-        if (busy && !ChatMessage.MODE_IMAGE.equals(activeMode)) stopGeneration();
-        speechController.stop();
+        if (chat.busy && !ChatMessage.MODE_IMAGE.equals(chat.activeMode)) stopGeneration();
+        voice.player.stop();
         showAvatarWelcomeOnLaunch = true;
         imageWorkbench.clearDraft();
         if (messages.isEmpty()) {
@@ -1560,18 +1504,18 @@ public final class MainActivity extends Activity {
     }
 
     private void reloadHistory(String target) {
-        if (busy) stopGeneration();
-        speechController.stop();
+        if (chat.busy) stopGeneration();
+        voice.player.stop();
         endVoiceLoop();
         int token = ++loadToken;
         loadingHistory = true;
         setBusy(false);
         ConversationStore.IO.execute(() -> {
             try {
-                if (target != null) conversationStore.selectConversation(target);
+                if (target != null && !target.isEmpty()) conversationStore.selectConversation(target);
                 String id = conversationStore.activeConversationId();
                 ArrayList<ChatMessage> loaded = conversationStore.load(id);
-                runOnUiThread(() -> {
+                onUi(() -> {
                     if (isDestroyed() || token != loadToken) return;
                     if (!chatId.equals(id) && !chatId.isEmpty()) {
                         messageInput.setText("");
@@ -1589,13 +1533,13 @@ public final class MainActivity extends Activity {
                     syncImageJobState();
                 });
             } catch (RuntimeException error) {
-                runOnUiThread(() -> Toast.makeText(this, "无法载入历史，原记录已保留", Toast.LENGTH_LONG).show());
+                onUi(() -> Toast.makeText(this, "无法载入历史，原记录已保留", Toast.LENGTH_LONG).show());
             }
         });
     }
 
     private void setBusy(boolean value) {
-        busy = value;
+        chat.busy = value;
         if (value) {
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         } else {
@@ -1610,7 +1554,7 @@ public final class MainActivity extends Activity {
         sendButton.setImageTintList(android.content.res.ColorStateList.valueOf(
                 android.graphics.Color.WHITE));
         if (value) {
-            statusText.setText(ChatMessage.MODE_IMAGE.equals(activeMode)
+            statusText.setText(ChatMessage.MODE_IMAGE.equals(chat.activeMode)
                     ? "正在生成图片..."
                     : "模型正在识别并生成...");
         } else {
@@ -1641,8 +1585,8 @@ public final class MainActivity extends Activity {
         conversationViewButton.setOnClickListener(v -> setChatView(true));
         imageWorkbench = new ImageWorkbenchView(this, new ImageWorkbenchView.Actions() {
             public void generate() {
-                if (ImageGenerationService.snapshot(MainActivity.this).running)
-                    ImageGenerationService.cancel(MainActivity.this);
+                if (imageJobs.running())
+                    imageJobs.cancel();
                 else sendImageMessage();
             }
             public void pickReference() { pickImage(); }
@@ -1672,8 +1616,8 @@ public final class MainActivity extends Activity {
                 break;
             }
         }
-        boolean running = ImageGenerationService.snapshot(this).running;
-        imageWorkbench.updateJob(running || submittingImage || loadingHistory, running, latest);
+        boolean running = imageJobs.running();
+        imageWorkbench.updateJob(running || imageJobs.submitting || loadingHistory, running, latest);
     }
 
     private void setupLake() {
@@ -1712,13 +1656,13 @@ public final class MainActivity extends Activity {
         Lake.tab(chatButton,R.drawable.lake_chat,!imageMode && !showAvatarStage);
         Lake.tab(imageButton,R.drawable.lake_paint,imageMode);
         avatarStage.setVisibility(showAvatarStage ? View.VISIBLE : View.GONE);
-        live2dAvatar.setRendering(showAvatarStage);
+        avatars.view.setRendering(showAvatarStage);
         characterViewButton.setVisibility(avatarEnabled ? View.VISIBLE : View.GONE);
         chatViewSwitcher.setVisibility(!imageMode && !showAvatarStage ? View.VISIBLE : View.GONE);
         imageWorkbench.setVisibility(imageMode ? View.VISIBLE : View.GONE);
         messageList.setVisibility(!imageMode && !showAvatarStage ? View.VISIBLE : View.GONE);
         boolean showStatus = !imageMode && !immersiveVoice
-                && (busy || speechState != SpeechController.State.IDLE);
+                && (chat.busy || speechState != SpeechController.State.IDLE);
         statusText.setVisibility(showStatus ? View.VISIBLE : View.GONE);
         composerRow.setVisibility(imageMode || immersiveVoice ? View.GONE : View.VISIBLE);
         attachmentBar.setVisibility(!imageMode && !immersiveVoice && !pendingImageUri.isEmpty()
@@ -1726,7 +1670,7 @@ public final class MainActivity extends Activity {
         voiceControls.setVisibility(immersiveVoice ? View.VISIBLE : View.GONE);
         voiceModeButton.setVisibility(avatarEnabled && !showAvatarStage && !imageMode ? View.VISIBLE : View.GONE);
         attachmentButton.setVisibility(View.VISIBLE);
-        audioActionButton.setImageResource(busy || speechController.isActive()
+        audioActionButton.setImageResource(chat.busy || voice.player.isActive()
                 ? R.drawable.ic_stop
                 : R.drawable.lake_speaker);
         AppSettings settings = AppSettings.load(this);
@@ -1752,8 +1696,8 @@ public final class MainActivity extends Activity {
         avatarDialog.setVisibility(View.VISIBLE);
         if (speechDisplayMessage != null && !speechDisplayText.isEmpty()) {
             setAvatarDialogText(avatarDisplayName, speechDisplayText);
-        } else if (speechController.isStreaming(activeMessage)
-                || (latest != null && speechController.isStreaming(latest))) {
+        } else if (voice.player.isStreaming(chat.activeMessage)
+                || (latest != null && voice.player.isStreaming(latest))) {
             setAvatarDialogText(avatarDisplayName, "正在思考…");
         } else if (showAvatarWelcomeOnLaunch || latest == null) {
             setAvatarDialogText(avatarDisplayName, getString(R.string.avatar_welcome_message));
@@ -1768,6 +1712,7 @@ public final class MainActivity extends Activity {
         if (!android.text.TextUtils.equals(avatarDialogText.getText(), text)) {
             avatarDialogText.setText(text);
             avatarDialogText.post(() -> {
+                if (isDestroyed()) return;
                 android.text.Layout layout = avatarDialogText.getLayout();
                 if (layout != null) avatarDialogText.scrollTo(0,
                         Math.max(0,layout.getHeight()-avatarDialogText.getHeight()));
@@ -1775,36 +1720,10 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void appendToolResults(ChatMessage message, String userText) {
-        StringBuilder results = new StringBuilder();
-        boolean anySuccess = false;
-        for (OpenAiClient.ToolCall call : pendingToolCalls) {
-            if ("generate_image".equals(call.name) || "get_weather".equals(call.name)) {
-                continue;
-            }
-            DeviceAction action = actionExecutor.fromToolCall(call);
-            DeviceActionExecutor.Result result = DeviceActionPolicy.isExplicitlyAuthorized(action, userText)
-                    ? actionExecutor.execute(action)
-                    : new DeviceActionExecutor.Result(
-                            false,
-                            "未执行：没有检测到明确的本机操作请求。");
-            if (results.length() > 0) {
-                results.append('\n');
-            }
-            results.append(result.message);
-            anySuccess |= result.success;
-        }
-        if (!message.content.trim().isEmpty()) {
-            message.content += "\n\n";
-        }
-        message.content += results;
-        message.error = !anySuccess;
-    }
-
     private long elapsedRequestMs() {
-        return requestStartedAtMs <= 0L
+        return chat.requestStartedAtMs <= 0L
                 ? 0L
-                : Math.max(0L, SystemClock.elapsedRealtime() - requestStartedAtMs);
+                : Math.max(0L, SystemClock.elapsedRealtime() - chat.requestStartedAtMs);
     }
 
     private String formatModelDuration(long milliseconds) {
@@ -1845,18 +1764,18 @@ public final class MainActivity extends Activity {
     }
 
     private void flushBuffer() {
-        if (activeMessage != null && !activeMessage.error && ChatMessage.MODE_CHAT.equals(activeMode)
-                && responseBuffer.length() > 0) activeMessage.content = responseBuffer.toString();
+        if (chat.activeMessage != null && !chat.activeMessage.error && ChatMessage.MODE_CHAT.equals(chat.activeMode)
+                && chat.responseBuffer.length() > 0) chat.activeMessage.content = chat.responseBuffer.toString();
     }
 
     private void scrollIfFollowing() {
         if (follow && messageList.isShown()) messageList.post(() -> {
-            if (follow && !messages.isEmpty()) messageList.scrollToPosition(messages.size() - 1);
+            if (!isDestroyed() && follow && !messages.isEmpty()) messageList.scrollToPosition(messages.size() - 1);
         });
     }
 
     private void updateNodeStatus() {
-        if (busy) {
+        if (chat.busy) {
             return;
         }
         AppSettings settings = AppSettings.load(this);
@@ -1927,7 +1846,7 @@ public final class MainActivity extends Activity {
     }
 
     private void confirmDeleteMessage(ChatMessage message) {
-        if (busy || submittingImage || ImageGenerationService.isPendingResponse(this, message.id)) {
+        if (chat.busy || imageJobs.submitting || ImageGenerationService.isPendingResponse(this, message.id)) {
             Toast.makeText(this, R.string.stop_before_delete, Toast.LENGTH_SHORT).show();
             return;
         }
@@ -1948,8 +1867,8 @@ public final class MainActivity extends Activity {
                 .setNegativeButton(R.string.cancel, null)
                 .setPositiveButton(R.string.delete_message, (dialog, which) -> {
                     for (ChatMessage item : turn) {
-                        if (speechController.isActive(item)) {
-                            speechController.stop();
+                        if (voice.player.isActive(item)) {
+                            voice.player.stop();
                             break;
                         }
                     }
@@ -2001,13 +1920,19 @@ public final class MainActivity extends Activity {
         ConversationStore.IO.execute(() -> {
             try {
                 conversationStore.save(id, snapshot, creating, editingImage);
-                if (after != null) runOnUiThread(() -> after.accept(id));
+                if (after != null) after.accept(id);
             } catch (RuntimeException e) {
-                runOnUiThread(() -> {
-                    if (after != null) submittingImage = false;
+                onUi(() -> {
+                    if (after != null) imageJobs.submitting = false;
                     Toast.makeText(this, "保存失败，请检查可用存储空间", Toast.LENGTH_LONG).show();
                 });
             }
+        });
+    }
+
+    private void onUi(Runnable callback) {
+        runOnUiThread(() -> {
+            if (!isDestroyed() && !isFinishing()) callback.run();
         });
     }
 
@@ -2019,7 +1944,7 @@ public final class MainActivity extends Activity {
     }
 
     private void pickImage() {
-        if (busy) {
+        if (chat.busy) {
             return;
         }
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
@@ -2149,12 +2074,12 @@ public final class MainActivity extends Activity {
         fileExecutor.execute(() -> {
             try {
                 ImageFileUtils.copy(this, source, destination);
-                runOnUiThread(() -> {
+                onUi(() -> {
                     pendingDownloadUri = "";
                     Toast.makeText(this, R.string.image_saved, Toast.LENGTH_SHORT).show();
                 });
             } catch (Exception exception) {
-                runOnUiThread(() -> Toast.makeText(
+                onUi(() -> Toast.makeText(
                         this,
                         getString(R.string.image_save_failed, exception.getMessage()),
                         Toast.LENGTH_LONG).show());

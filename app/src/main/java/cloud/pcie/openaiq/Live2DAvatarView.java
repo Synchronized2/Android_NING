@@ -24,8 +24,30 @@ public final class Live2DAvatarView extends WebView {
 
     private Listener listener;
     private boolean pageLoaded;
+    private boolean modelReady;
+    private boolean disposed;
+    private int generation;
+    private String versionPath;
+    private String pageUrl;
+
+    static boolean local(Uri uri, String prefix) {
+        String path = uri.getPath();
+        return "https".equals(uri.getScheme()) && "ning.local".equals(uri.getEncodedAuthority())
+                && path != null && path.startsWith(prefix) && !path.contains("..")
+                && path.indexOf(92) < 0 && path.indexOf(0) < 0;
+    }
     private boolean visibleStage = true;
     private boolean paused;
+    private boolean unloaded;
+    private final Runnable unload = () -> {
+        if (!paused || disposed || pageUrl == null) return;
+        generation++;
+        unloaded = true;
+        pageLoaded = modelReady = false;
+        pageUrl = null;
+        stopLoading();
+        loadUrl("about:blank");
+    };
 
     void setRendering(boolean enabled) {
         if (visibleStage == enabled) return;
@@ -41,10 +63,17 @@ public final class Live2DAvatarView extends WebView {
         paused = true;
         applyRendering();
         super.onPause();
+        removeCallbacks(unload);
+        postDelayed(unload, 30000);
     }
 
     @Override public void onResume() {
+        removeCallbacks(unload);
         super.onResume();
+        if (unloaded && !disposed) {
+            unloaded = false;
+            setModel(modelId);
+        }
         paused = false;
         applyRendering();
     }
@@ -71,8 +100,10 @@ public final class Live2DAvatarView extends WebView {
         setHorizontalScrollBarEnabled(false);
         WebSettings settings = getSettings();
         settings.setJavaScriptEnabled(true);
-        settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
-        settings.setAllowFileAccess(true);
+        settings.setCacheMode(WebSettings.LOAD_DEFAULT);
+        settings.setAllowFileAccess(false);
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        versionPath = "/v" + new java.io.File(getContext().getApplicationInfo().sourceDir).lastModified() + "/live2d/";
         settings.setAllowContentAccess(false);
         // The bundled Cubism 2 runtime uses sessionStorage for interaction state.
         settings.setDomStorageEnabled(true);
@@ -84,30 +115,30 @@ public final class Live2DAvatarView extends WebView {
             public WebResourceResponse shouldInterceptRequest(
                     WebView view, WebResourceRequest request) {
                 Uri uri = request.getUrl();
-                if (!"ning.local".equals(uri.getHost())) {
-                    return null;
-                }
-                String path = uri.getPath();
-                if (path == null || !path.startsWith("/live2d/") || path.contains("..")) {
+                if (!local(uri, versionPath) || !"GET".equals(request.getMethod()))
                     return new WebResourceResponse("text/plain", "UTF-8", null);
-                }
-                String assetPath = path.substring(1);
+                String assetPath = "live2d/" + uri.getPath().substring(versionPath.length());
                 try {
                     InputStream input = OfflineAssets.open(getContext().getAssets(), assetPath);
-                    return new WebResourceResponse(mimeType(assetPath), "UTF-8", input);
+                    return new WebResourceResponse(mimeType(assetPath), "UTF-8", 200, "OK",
+                            java.util.Collections.singletonMap("Cache-Control", "private, max-age=604800"), input);
                 } catch (Exception ignored) {
                     return new WebResourceResponse("text/plain", "UTF-8", null);
                 }
             }
 
             @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                return !request.getUrl().toString().equals(pageUrl);
+            }
+
+            @Override
             public void onPageFinished(WebView view, String url) {
-                if (!modelId.equals(Uri.parse(url).getQueryParameter("model"))) return;
+                if (disposed || !url.equals(pageUrl)) return;
                 pageLoaded = true;
                 applyState();
             }
         });
-        loadModelPage();
     }
 
     void setListener(Listener listener) {
@@ -116,22 +147,32 @@ public final class Live2DAvatarView extends WebView {
 
     void setModel(String modelId) {
         String next = modelId == null || modelId.trim().isEmpty() ? "hiyori" : modelId.trim();
-        if (next.equals(this.modelId) && pageLoaded) {
+        if (disposed || next.equals(this.modelId) && pageUrl != null) {
             return;
         }
         this.modelId = next;
-        pageLoaded = false;
-        loadModelPage();
+        pageLoaded = modelReady = false;
+        int token = ++generation;
+        if (pageUrl == null) loadModelPage();
+        else {
+            pageUrl = null;
+            evaluateJavascript("window.avatar&&window.avatar.dispose()", ignored -> {
+                if (!disposed && generation == token) loadModelPage();
+            });
+        }
     }
 
     boolean isReadyForModel(String modelId) {
-        return pageLoaded && this.modelId.equals(modelId);
+        return modelReady && this.modelId.equals(modelId);
     }
 
+    private boolean lowMemory = getContext().getSystemService(android.app.ActivityManager.class).isLowRamDevice();
+
     private void loadModelPage() {
-        android.app.ActivityManager manager = getContext().getSystemService(android.app.ActivityManager.class);
-        loadUrl(ASSET_ORIGIN + "live2d/index.html?model=" + Uri.encode(modelId)
-                + (manager != null && manager.isLowRamDevice() ? "&lowRam=1" : ""));
+        pageUrl = ASSET_ORIGIN + versionPath.substring(1) + "index.html?model=" + Uri.encode(modelId)
+                + "&generation=" + generation
+                + (lowMemory ? "&lowRam=1" : "");
+        loadUrl(pageUrl);
     }
 
     private static String mimeType(String path) {
@@ -194,10 +235,25 @@ public final class Live2DAvatarView extends WebView {
         }
     }
 
+    @Override public void destroy() {
+        if (disposed) return;
+        disposed = true;
+        removeCallbacks(unload);
+        listener = null;
+        pageLoaded = false;
+        stopLoading();
+        removeJavascriptInterface("AndroidAvatar");
+        if (getParent() instanceof android.view.ViewGroup)
+            ((android.view.ViewGroup) getParent()).removeView(this);
+        super.destroy();
+    }
+
     private final class AvatarBridge {
         @JavascriptInterface
-        public void onReady(String modelName) {
+        public void onReady(String modelName, int token) {
             post(() -> {
+                if (disposed || token != generation) return;
+                modelReady = true;
                 if (listener != null) {
                     listener.onReady(modelName);
                 }
@@ -206,8 +262,9 @@ public final class Live2DAvatarView extends WebView {
         }
 
         @JavascriptInterface
-        public void onError(String message) {
+        public void onError(String message, int token) {
             post(() -> {
+                if (disposed || token != generation) return;
                 if (listener != null) {
                     listener.onError(message);
                 }

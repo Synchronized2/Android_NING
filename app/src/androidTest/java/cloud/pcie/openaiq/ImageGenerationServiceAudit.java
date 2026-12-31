@@ -18,8 +18,8 @@ final class ImageGenerationServiceAudit {
     }
 
     void run() throws Exception {
-        if (!android.os.Build.FINGERPRINT.contains("generic") && !android.os.Build.MODEL.contains("sdk"))
-            throw new IllegalStateException("仅限隔离模拟器");
+        if (!context.getPackageName().endsWith(".debug"))
+            throw new IllegalStateException("仅限隔离测试包");
         ConversationStore store = new ConversationStore(context);
         String previous = store.activeConversationId();
         String conversationId = ConversationStore.newId();
@@ -54,7 +54,7 @@ final class ImageGenerationServiceAudit {
             messages.add(retryResponse);
             store.save(conversationId, messages, true, null);
             ImageGenerationService.start(context, conversationId, retryResponse, null);
-            waitForStopped(20_000L);
+            waitForStopped(90_000L);
             ChatMessage failed = store.findMessage(conversationId, retryResponse.id);
             require(failed != null && failed.error && failed.retryable,
                     "Three-attempt failure was not persisted");

@@ -23,7 +23,7 @@ final class ConversationStore {
 
     private static synchronized HistoryDatabase open(Context context) {
         if (shared == null) shared = Room.databaseBuilder(context.getApplicationContext(),
-                HistoryDatabase.class, "ning-history.db").build();
+                HistoryDatabase.class, "ning-history.db").addMigrations(HistoryDatabase.FROM_1).build();
         return shared;
     }
 
@@ -269,7 +269,7 @@ final class ConversationStore {
     private ArrayList<ChatMessage> recoverGeneratedImages(List<ChatMessage> messages) {
         ArrayList<ChatMessage> recovered = new ArrayList<>();
         File directory = new File(context.getFilesDir(), "generated_images");
-        File[] files = directory.listFiles(File::isFile);
+        File[] files = directory.listFiles(f -> f.isFile() && !f.getName().endsWith(".part"));
         if (files == null || files.length == 0) {
             return recovered;
         }

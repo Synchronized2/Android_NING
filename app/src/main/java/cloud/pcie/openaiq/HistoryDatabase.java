@@ -5,9 +5,17 @@ import androidx.room.*;
 import java.util.List;
 
 @Database(entities = {HistoryDatabase.Chat.class, HistoryDatabase.Entry.class, HistoryDatabase.State.class},
-        version = 1, exportSchema = false)
+        version = 2, exportSchema = true)
 public abstract class HistoryDatabase extends RoomDatabase {
-    @Entity(tableName = "chats")
+    // Schema changes require a new migration and both exported schema versions.
+    static final androidx.room.migration.Migration FROM_1 = new androidx.room.migration.Migration(1, 2) {
+        @Override public void migrate(@NonNull androidx.sqlite.db.SupportSQLiteDatabase db) {
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_chats_updated_id ON chats(updated DESC, id ASC)");
+        }
+    };
+
+    @Entity(tableName = "chats", indices = @Index(value={"updated","id"},
+            orders={Index.Order.DESC,Index.Order.ASC}))
     public static class Chat {
         @PrimaryKey @NonNull public String id = "";
         public String title, preview;

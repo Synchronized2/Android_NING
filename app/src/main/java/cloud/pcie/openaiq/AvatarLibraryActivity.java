@@ -276,12 +276,18 @@ public final class AvatarLibraryActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        adapter.loader.shutdownNow();
+        adapter.previews.evictAll();
         preview.destroy();
         super.onDestroy();
     }
 
     private final class AvatarAdapter extends BaseAdapter {
-        private final LruCache<String, Bitmap> previews = new LruCache<>(16);
+        private final java.util.concurrent.ExecutorService loader =
+                java.util.concurrent.Executors.newSingleThreadExecutor();
+        private final LruCache<String, Bitmap> previews = new LruCache<String, Bitmap>(4 * 1024 * 1024) {
+            @Override protected int sizeOf(String key, Bitmap bitmap) { return bitmap.getAllocationByteCount(); }
+        };
 
         @Override public int getCount() { return visibleAvatars.size(); }
         @Override public AvatarCatalog.Avatar getItem(int position) { return visibleAvatars.get(position); }
@@ -349,14 +355,23 @@ public final class AvatarLibraryActivity extends Activity {
             boolean focused = avatar.id.equals(focusedId);
             convertView.setBackgroundResource(focused ? R.drawable.lake_selected : R.drawable.lake_card);
             convertView.setSelected(focused);
+            ImageView target = holder.image;
+            target.setTag(avatar.preview);
             Bitmap bitmap = previews.get(avatar.preview);
-            if (bitmap == null) {
-                bitmap = loadPreview(avatar.preview);
-                if (bitmap != null) {
-                    previews.put(avatar.preview, bitmap);
-                }
+            target.setImageBitmap(bitmap);
+            if (bitmap == null && !loader.isShutdown()) {
+                loader.execute(() -> {
+                    Bitmap loaded = previews.get(avatar.preview);
+                    if (loaded == null) loaded = loadPreview(avatar.preview);
+                    if (loaded == null || loader.isShutdown()) return;
+                    Bitmap thumbnail = loaded;
+                    previews.put(avatar.preview, thumbnail);
+                    runOnUiThread(() -> {
+                        if (!isDestroyed() && !isFinishing() && avatar.preview.equals(target.getTag()))
+                            target.setImageBitmap(thumbnail);
+                    });
+                });
             }
-            holder.image.setImageBitmap(bitmap);
             return convertView;
         }
 

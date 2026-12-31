@@ -9,8 +9,6 @@ import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
-import java.net.HttpURLConnection;
-import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -120,24 +118,18 @@ final class WeatherClient {
         return results.getJSONObject(0);
     }
 
+    private final Network.Scope scope = new Network.Scope();
+    int status;
+    void cancel() { scope.cancel(); }
+
     private JSONObject getJson(String endpoint) throws Exception {
-        HttpURLConnection connection = null;
-        try {
-            connection = (HttpURLConnection) new URI(endpoint).toURL().openConnection();
-            connection.setRequestMethod("GET");
-            connection.setConnectTimeout(15_000);
-            connection.setReadTimeout(20_000);
-            connection.setRequestProperty("Accept", "application/json");
-            connection.setRequestProperty("User-Agent", "NING-Android/1.0");
-            int status = connection.getResponseCode();
-            if (status < 200 || status >= 300) {
-                throw new Exception("天气服务返回 HTTP " + status);
-            }
-            return new JSONObject(readLimited(connection.getInputStream()));
-        } finally {
-            if (connection != null) {
-                connection.disconnect();
-            }
+        status = 0;
+        okhttp3.Request request = Network.request(endpoint, "")
+                .header("Accept", "application/json").header("User-Agent", "NING-Android/1.0").build();
+        try (okhttp3.Response response = scope.execute(Network.READ, request)) {
+            status = response.code();
+            if (!response.isSuccessful()) throw new java.io.IOException("天气服务返回 HTTP " + status);
+            return new JSONObject(readLimited(response.body().byteStream()));
         }
     }
 

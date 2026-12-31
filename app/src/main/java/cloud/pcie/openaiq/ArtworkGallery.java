@@ -122,6 +122,8 @@ final class ArtworkGallery {
         });
     }
     private void toast(String text) {
-        screen.runOnUiThread(() -> Toast.makeText(screen,text,Toast.LENGTH_SHORT).show());
+        screen.runOnUiThread(() -> {
+            if (!screen.isDestroyed() && !screen.isFinishing()) Toast.makeText(screen,text,Toast.LENGTH_SHORT).show();
+        });
     }
 }

@@ -25,6 +25,12 @@ public final class HistoryActivity extends Activity {
     private final ArrayList<ConversationStore.Summary> conversations = new ArrayList<>();
     private ConversationStore store;
     private HistoryAdapter adapter;
+    private final android.os.Handler searchDelay = new android.os.Handler(android.os.Looper.getMainLooper());
+
+    @Override protected void onDestroy() {
+        searchDelay.removeCallbacksAndMessages(null);
+        super.onDestroy();
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -52,8 +58,8 @@ public final class HistoryActivity extends Activity {
                 refresh();
             };
             public void afterTextChanged(android.text.Editable text) {
-                search.removeCallbacks(update);
-                search.postDelayed(update, 240);
+                searchDelay.removeCallbacks(update);
+                searchDelay.postDelayed(update, 240);
             }
             public void beforeTextChanged(CharSequence s,int a,int b,int c) {}
             public void onTextChanged(CharSequence s,int a,int b,int c) {}
@@ -80,9 +86,12 @@ public final class HistoryActivity extends Activity {
         ConversationStore.IO.execute(() -> {
             try {
                 action.run();
-                runOnUiThread(() -> { if (!isDestroyed()) after.run(); });
+                runOnUiThread(() -> { if (!isDestroyed() && !isFinishing()) after.run(); });
             } catch (RuntimeException e) {
-                runOnUiThread(() -> Toast.makeText(this, "读写会话失败，原数据已保留", Toast.LENGTH_LONG).show());
+                runOnUiThread(() -> {
+                    if (!isDestroyed() && !isFinishing())
+                        Toast.makeText(this, "读写会话失败，原数据已保留", Toast.LENGTH_LONG).show();
+                });
             }
         });
     }

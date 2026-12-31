@@ -72,7 +72,7 @@
   function report(name, value) {
     try {
       if (window.AndroidAvatar && typeof window.AndroidAvatar[name] === "function") {
-        window.AndroidAvatar[name](value || "");
+        window.AndroidAvatar[name](value || "", Number(new URLSearchParams(location.search).get("generation")));
       }
     } catch (_) {}
   }
@@ -120,6 +120,15 @@
       const image = new Image();
       image.onload = () => {
         try {
+          if (disposed) return resolve(null);
+          let pixels = image;
+          if (lowRam && Math.max(image.width, image.height) > 1024) {
+            const ratio = 1024 / Math.max(image.width, image.height);
+            pixels = document.createElement("canvas");
+            pixels.width = Math.max(1, Math.round(image.width * ratio));
+            pixels.height = Math.max(1, Math.round(image.height * ratio));
+            pixels.getContext("2d").drawImage(image, 0, 0, pixels.width, pixels.height);
+          }
           const texture = gl.createTexture();
           gl.bindTexture(gl.TEXTURE_2D, texture);
           gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
@@ -128,7 +137,7 @@
           gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
           gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
           gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
           resolve(texture);
         } catch (error) {
           reject(error);
@@ -374,7 +383,7 @@
     legacyApp = new window.PIXI.Application({
       view: canvas,
       backgroundAlpha: 0,
-      antialias: true,
+      antialias: !lowRam,
       autoDensity: true,
       preserveDrawingBuffer: true,
       resolution: pixelRatio,
@@ -575,8 +584,9 @@
   }
 
   document.addEventListener("visibilitychange", schedule);
-  window.addEventListener("pagehide", event => {
-    if (event.persisted) return;
+  window.addEventListener("pagehide", dispose);
+  function dispose() {
+    if (disposed) return;
     disposed = true;
     schedule();
     if (legacyApp) legacyApp.destroy(false, {children:true, texture:true, baseTexture:true});
@@ -587,7 +597,7 @@
       if (model) model.release();
       if (moc) moc._release();
     }
-  });
+  }
 
   async function initialize() {
     const catalog = JSON.parse(await loadAsset("catalog.json", "text"));
@@ -601,7 +611,7 @@
     }
     gl = canvas.getContext("webgl", {
       alpha: true,
-      antialias: true,
+      antialias: !lowRam,
       premultipliedAlpha: true,
       preserveDrawingBuffer: false,
       stencil: true,
@@ -621,6 +631,7 @@
     uvBuffer = gl.createBuffer();
     indexBuffer = gl.createBuffer();
     const modelBytes = await loadAsset(selected.model, "arraybuffer");
+    if (disposed) return;
     moc = runtime.Moc.fromArrayBuffer(modelBytes);
     if (!moc) throw new Error("Cubism Core 无法读取人物模型");
     model = runtime.Model.fromMoc(moc);
@@ -633,6 +644,7 @@
       parameterIndex.set(model.parameters.ids[index], index);
     }
     textures = await Promise.all(selected.textures.map(loadTexture));
+    if (disposed) return;
     gl.useProgram(program);
     gl.uniform1i(locations.texture, 0);
     gl.enable(gl.BLEND);
@@ -658,6 +670,7 @@
   canvas.addEventListener("pointercancel", () => { state.targetX = 0; state.targetY = 0; });
 
   window.avatar = {
+    dispose,
     diagnostics() {
       if (legacyAvatar) {
         const m = legacyAvatar.internalModel;

@@ -190,6 +190,10 @@ final class VoiceConversationController {
 
     void release() {
         cancel();
+        generation++;
+        mainHandler.removeCallbacksAndMessages(null);
+        httpClient.dispatcher().cancelAll();
+        httpClient.connectionPool().evictAll();
     }
 
     private void capture(Session session) {
@@ -226,6 +230,7 @@ final class VoiceConversationController {
                     .setFrameSize(FrameSize.FRAME_SIZE_320)
                     .setMode(Mode.AGGRESSIVE)
                     .build();
+            if (session.cancelled) return;
             recorder.startRecording();
             if (recorder.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) {
                 throw new IllegalStateException("麦克风无法开始录音");
@@ -448,6 +453,9 @@ final class VoiceConversationController {
                     writeShortLe(stream, sample);
                 }
             }
+        } catch (Exception error) {
+            deleteQuietly(output);
+            throw error;
         }
         return output;
     }
@@ -467,6 +475,11 @@ final class VoiceConversationController {
                 .build();
         Call call = httpClient.newCall(request);
         session.uploadCall = call;
+        if (session.cancelled) {
+            call.cancel();
+            deleteQuietly(wavFile);
+            return;
+        }
         call.enqueue(new Callback() {
             @Override
             public void onFailure(Call call, java.io.IOException error) {

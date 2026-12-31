@@ -82,15 +82,15 @@ public final class ImagePreviewActivity extends Activity {
         fileExecutor.execute(() -> {
             try {
                 ImageFileUtils.copy(this, source, destination);
-                runOnUiThread(() -> Toast.makeText(
+                runOnUiThread(() -> { if (!isDestroyed()) Toast.makeText(
                         this,
                         R.string.image_saved,
-                        Toast.LENGTH_SHORT).show());
+                        Toast.LENGTH_SHORT).show(); });
             } catch (Exception exception) {
-                runOnUiThread(() -> Toast.makeText(
+                runOnUiThread(() -> { if (!isDestroyed()) Toast.makeText(
                         this,
                         getString(R.string.image_save_failed, exception.getMessage()),
-                        Toast.LENGTH_LONG).show());
+                        Toast.LENGTH_LONG).show(); });
             }
         });
     }

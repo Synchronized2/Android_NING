@@ -10,6 +10,48 @@ import java.io.InputStream;
 import java.io.OutputStream;
 
 final class ImageFileUtils {
+    static final int INPUT_LIMIT = 10 * 1024 * 1024;
+
+    static void validateDimensions(android.graphics.BitmapFactory.Options o) throws java.io.IOException {
+        if (o.outWidth < 1 || o.outHeight < 1 || o.outWidth > 16384 || o.outHeight > 16384
+                || (long) o.outWidth * o.outHeight > 64000000L)
+            throw new java.io.IOException("图片无效或像素尺寸过大");
+    }
+
+    static android.graphics.BitmapFactory.Options validate(Context context, Uri uri) throws Exception {
+        android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
+        o.inJustDecodeBounds = true;
+        try (InputStream raw = open(context, uri.toString())) {
+            if (raw == null) throw new java.io.IOException("无法读取所选图片");
+            InputStream input = ImageResponse.bounded(raw, INPUT_LIMIT);
+            android.graphics.BitmapFactory.decodeStream(input, null, o);
+            validateDimensions(o);
+            byte[] buffer = new byte[16384];
+            while (input.read(buffer) != -1) { /* Providers may not expose a length. */ }
+        }
+        return o;
+    }
+
+    static String vision(Context context, Uri uri) throws Exception {
+        android.graphics.BitmapFactory.Options o = validate(context, uri);
+        o.inJustDecodeBounds = false;
+        o.inSampleSize = 1;
+        while (Math.max(o.outWidth, o.outHeight) / o.inSampleSize > 1600) o.inSampleSize *= 2;
+        try (InputStream raw = open(context, uri.toString())) {
+            android.graphics.Bitmap image = android.graphics.BitmapFactory.decodeStream(
+                    ImageResponse.bounded(raw, INPUT_LIMIT), null, o);
+            if (image == null) throw new java.io.IOException("无法读取所选图片");
+            try {
+                java.io.ByteArrayOutputStream encoded = new java.io.ByteArrayOutputStream();
+                try (OutputStream output = new android.util.Base64OutputStream(encoded, android.util.Base64.NO_WRAP)) {
+                    if (!image.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, output))
+                        throw new java.io.IOException("图片压缩失败");
+                }
+                return "data:image/jpeg;base64," + encoded.toString("US-ASCII");
+            } finally { image.recycle(); }
+        }
+    }
+
     private ImageFileUtils() {
     }
 

@@ -33,6 +33,33 @@ public final class LayoutPreviewInstrumentation extends Instrumentation {
         Bundle result = new Bundle();
         Activity activity = null;
         try {
+            if (auditArguments != null && auditArguments.containsKey("restartPhase")) {
+                new StabilityAudit(this).restartPhase("prepare".equals(auditArguments.getString("restartPhase")));
+                result.putString("result", "PASS: " + auditArguments.getString("restartPhase")
+                        + " pid=" + android.os.Process.myPid());
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
+            if (auditArguments != null && "true".equals(auditArguments.getString("p1"))) {
+                Bundle report = new Bundle();
+                report.putString("class", StabilityAudit.class.getName());
+                report.putString("test", "stability");
+                report.putInt("numtests",1);
+                report.putInt("current",1);
+                sendStatus(1,report);
+                try {
+                    new StabilityAudit(this).run();
+                    sendStatus(0,report);
+                    result.putString("stream","OK (1 test)\n");
+                    finish(Activity.RESULT_OK,result);
+                } catch (Throwable failure) {
+                    report.putString("stack",android.util.Log.getStackTraceString(failure));
+                    sendStatus(-2,report);
+                    result.putString("stream",report.getString("stack"));
+                    finish(Activity.RESULT_CANCELED,result);
+                }
+                return;
+            }
             if (auditArguments != null && "true".equals(auditArguments.getString("ratioOnly"))) {
                 verifyRatioControls();
                 result.putString("result", "PASS: original ratio, four presets, selected states and labels");
@@ -52,7 +79,7 @@ public final class LayoutPreviewInstrumentation extends Instrumentation {
                 return;
             }
             if (auditArguments != null && "true".equals(auditArguments.getString("upgradeOnly"))) {
-                new UpgradeAudit().run(getTargetContext());
+                new UpgradeAudit().run(getTargetContext(), getContext());
                 result.putString("result", "PASS: migration, pagination, isolation, image merge, rollback");
                 finish(Activity.RESULT_OK, result);
                 return;
@@ -181,9 +208,9 @@ public final class LayoutPreviewInstrumentation extends Instrumentation {
                 // A streaming speech session with no text performs no network request.
                 // It must remain the same session while changing both display modes.
                 try {
-                    java.lang.reflect.Field field = MainActivity.class.getDeclaredField("speechController");
+                    java.lang.reflect.Field field = MainActivity.class.getDeclaredField("voice");
                     field.setAccessible(true);
-                    SpeechController speech = (SpeechController) field.get(screen);
+                    SpeechController speech = ((VoiceConversationUseCase) field.get(screen)).player;
                     ChatMessage reply = new ChatMessage(ChatMessage.ROLE_ASSISTANT, "同步朗读测试");
                     speech.startStreaming(reply, AppSettings.load(screen));
                     java.lang.reflect.Method busy = MainActivity.class.getDeclaredMethod("setBusy", boolean.class);
